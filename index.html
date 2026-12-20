@@ -71,6 +71,7 @@
     padding: .4em .933em;
     border-radius: 4px;
     font-size: .9375em;
+    line-height: 20px; /* keeps the desktop bar at 52 px */
     cursor: pointer;
     white-space: nowrap;
   }
@@ -80,21 +81,19 @@
   @media (pointer: coarse), (max-width: 800px), (max-height: 500px) {
     #bar button { min-height: 44px; }
   }
-  #bar #muteBtn { min-width: 6.94em; }
-  #bar #muteBtn.muted { background: #cfd8dc; color: #263238; }
-  #bar #muteBtn.muted:hover { background: #b0bec5; }
   #bar button:disabled { opacity: .45; cursor: default; background: #fff; }
   #bar .short { display: none; }
+  #bar #barInfo { display: contents; }
+  #topShade { display: none; }
   /* Narrow screens: drop the title, shorten the Auto Complete label */
   @media (max-width: 800px) {
     #bar .title { display: none; }
     #bar .long { display: none; }
     #bar .short { display: inline; }
   }
-  /* Very narrow screens: tighter gaps and no fixed Sound width */
+  /* Very narrow screens: tighter gaps */
   @media (max-width: 380px) {
     #bar { gap: 3px; padding-left: calc(8px + var(--sal)); padding-right: calc(8px + var(--sar)); }
-    #bar #muteBtn { min-width: 0; }
   }
   #bar #autoBtn {
     display: none;
@@ -126,7 +125,6 @@
     #bar .title, #bar .long { display: none; }
     #bar .short { display: inline; }
     #bar button { width: 100%; }
-    #bar #muteBtn { min-width: 0; }
     #bar #status, #bar #movesLabel { text-align: center; }
     #game { margin: auto; padding-right: var(--sar); }
   }
@@ -202,11 +200,65 @@
   #win button:hover { filter: brightness(.92); }
   #win .win-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   #wintime { font-size: 20px; opacity: .9; }
-  /* Phones held upright: tighter column gaps, so the cards are larger. The board is centered in the space under the bar. */
+  /* Settings sheet: sound volume now, and room for more options later. */
+  #settings {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    background: rgba(0,0,0,.55);
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #settings.open { display: flex; }
+  #settingsCard {
+    width: min(320px, 100%);
+    box-sizing: border-box;
+    background: #14461a;
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 14px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.45);
+    padding: 18px 20px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 16px;
+  }
+  #settingsCard .settings-title { font-size: 18px; font-weight: 600; }
+  #settingsCard .setting-row { display: flex; align-items: center; gap: 10px; }
+  #settingsCard .setting-name { min-width: 3.6em; }
+  #volSlider { flex: 1; min-width: 0; height: 28px; accent-color: #ffd600; }
+  #volVal { min-width: 3em; text-align: right; opacity: .9; }
+  #settingsCard button {
+    background: #ffd600;
+    color: #1b2e12;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #settingsCard button:hover { filter: brightness(.94); }
+  /* Phones held upright: tighter column gaps, so the cards are larger. The
+     buttons sit in a bottom bar and the board is centered above it. */
   @media (orientation: portrait) and (max-width: 540px) {
     html { height: 100%; }
     body { flex: 1; width: 100%; }
-    #game { margin-top: auto; margin-bottom: auto; }
+    /* Thin opaque strip at the very top: keeps the iOS status bar solid. */
+    #topShade { display: block; position: fixed; top: 0; left: 0; right: 0; height: 8px; z-index: 21; background-color: #1b5e20; pointer-events: none; }
+    #bar {
+      position: static;
+      order: 2;
+      flex-wrap: wrap;
+      row-gap: 4px;
+      background-color: transparent;
+      padding-top: 4px;
+      padding-bottom: max(10px, var(--sab));
+    }
+    #bar #barInfo { display: flex; justify-content: center; gap: 14px; order: -1; flex-basis: 100%; font-size: .92em; }
+    #game { margin-top: auto; margin-bottom: auto; padding-bottom: 0; }
     .row { gap: calc(var(--cw) * .04); }
     .pile { width: var(--cw); }
     .pile.waste { width: calc(var(--cw) * 1.6); }
@@ -215,14 +267,14 @@
 </style>
 </head>
 <body>
+  <div id="topShade"></div>
   <div id="bar">
     <span class="title">Klondike Solitaire</span>
     <button onclick="newGame()">New Game</button>
     <button id="undoBtn" onclick="undo()" title="Undo (Ctrl+Z)">Undo</button>
     <button id="autoBtn" onclick="autoComplete()" title="Auto Complete"><span class="long">Auto Complete</span><span class="short">Auto</span></button>
-    <button id="muteBtn" onclick="toggleMute()" title="Mute sound effects" aria-pressed="false">🔊 Sound</button>
-    <span id="status"></span>
-    <span id="movesLabel"></span>
+    <button id="settingsBtn" onclick="openSettings()" title="Settings" aria-haspopup="dialog">Settings</button>
+    <span id="barInfo"><span id="status"></span><span id="movesLabel"></span></span>
   </div>
   <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"></div>
   <div id="game">
@@ -231,11 +283,22 @@
   </div>
   <canvas id="winFx"></canvas>
   <div id="win">
-    <div>🎉 You Win!</div>
+    <div>You Win!</div>
     <div id="wintime"></div>
     <div class="win-actions">
       <button onclick="newGame()">Play Again</button>
       <button class="secondary" onclick="undo()">Undo Last Move</button>
+    </div>
+  </div>
+  <div id="settings" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
+    <div id="settingsCard">
+      <div class="settings-title">Settings</div>
+      <label class="setting-row" for="volSlider">
+        <span class="setting-name">Sound</span>
+        <input id="volSlider" type="range" min="0" max="100" step="1" value="50" aria-label="Sound volume">
+        <span id="volVal">50%</span>
+      </label>
+      <button id="settingsClose" type="button">Done</button>
     </div>
   </div>
 
@@ -291,7 +354,7 @@
   function layout() {
     readInsets();
     const barRect = document.getElementById('bar').getBoundingClientRect();
-    const {sab, sal, sar} = insets;
+    const {sat, sab, sal, sar} = insets;
     const PAD = 8; // side margin in px
     compactLandscape = LAND_MQ.matches;
     let byW, byH, maxCw = 80;
@@ -303,7 +366,7 @@
     } else if (PORT_MQ.matches) {
       // Upright phone: pile width 1 card, gap .04 card, 2 px side margin (see the CSS media query).
       byW = (window.innerWidth - sal - sar - 2 * 2) / 7.24; // 7 cards + 6 gaps
-      byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
+      byH = (window.innerHeight - sat - barRect.height - 12) / 4.6; // top inset, bottom bar, top row, gap, 7-card column
     } else {
       byW = (window.innerWidth - sal - sar - 2 * PAD - 14) / 7.9; // 7 cards + 6 gaps + card borders
       byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
@@ -331,10 +394,13 @@
   const $movesLabel = document.getElementById('movesLabel');
   const $undoBtn = document.getElementById('undoBtn');
   const $autoBtn = document.getElementById('autoBtn');
-  const $muteBtn = document.getElementById('muteBtn');
   const $win = document.getElementById('win');
   const $wintime = document.getElementById('wintime');
   const $winFx = document.getElementById('winFx');
+  const $settings = document.getElementById('settings');
+  const $volSlider = document.getElementById('volSlider');
+  const $volVal = document.getElementById('volVal');
+  const $settingsClose = document.getElementById('settingsClose');
 
   function fmtTime(ms) {
     const s = Math.floor(ms / 1000);
@@ -376,20 +442,56 @@
   }
 
   // ---- Sound effects (synthesized with Web Audio, so the game stays one file) ----
-  const SOUND_KEY = 'klondike-muted';
-  const MASTER_VOLUME = 0.5;
+  const SOUND_KEY = 'klondike-muted'; // old on/off flag, kept so old saves still work
+  const VOLUME_KEY = 'klondike-volume';
+  const DEFAULT_VOLUME = 0.5;
   const NOISE_SECONDS = 1;
   const AUDIO_LOOKAHEAD = 0.024; // schedule slightly ahead so envelopes never start late and click
   let audioCtx = null, masterGain = null, noiseBuffer = null;
-  let muted = false;
-  try { muted = localStorage.getItem(SOUND_KEY) === '1'; } catch (_) {}
+  let volume = DEFAULT_VOLUME;
+  try {
+    const saved = localStorage.getItem(VOLUME_KEY);
+    if (saved !== null) volume = Math.min(1, Math.max(0, parseFloat(saved) || 0));
+    else if (localStorage.getItem(SOUND_KEY) === '1') volume = 0;
+  } catch (_) {}
 
-  function updateMuteButton() {
-    $muteBtn.textContent = muted ? '🔇 Muted' : '🔊 Sound';
-    $muteBtn.title = muted ? 'Unmute sound effects' : 'Mute sound effects';
-    $muteBtn.setAttribute('aria-pressed', String(muted));
-    $muteBtn.classList.toggle('muted', muted);
+  function updateVolumeUI() {
+    const pct = Math.round(volume * 100);
+    $volSlider.value = String(pct);
+    $volSlider.setAttribute('aria-valuetext', pct + '%');
+    $volVal.textContent = pct === 0 ? 'Off' : pct + '%';
   }
+
+  function setVolume(v) {
+    volume = Math.min(1, Math.max(0, v));
+    try {
+      localStorage.setItem(VOLUME_KEY, String(volume));
+      if (volume > 0) localStorage.removeItem(SOUND_KEY);
+      else localStorage.setItem(SOUND_KEY, '1');
+    } catch (_) {}
+    if (audioCtx && masterGain) {
+      if (volume > 0) resumeAudio(audioCtx);
+      const now = audioCtx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(volume, now, 0.015);
+    }
+    updateVolumeUI();
+  }
+
+  function openSettings() {
+    updateVolumeUI();
+    $settings.classList.add('open');
+    $settings.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeSettings() {
+    $settings.classList.remove('open');
+    $settings.setAttribute('aria-hidden', 'true');
+  }
+
+  $volSlider.addEventListener('input', () => setVolume(+$volSlider.value / 100));
+  $settingsClose.addEventListener('click', closeSettings);
+  $settings.addEventListener('click', e => { if (e.target === $settings) closeSettings(); });
 
   function resumeAudio(ctx) {
     if (ctx.state !== 'suspended') return;
@@ -399,18 +501,6 @@
     } catch (_) {}
   }
 
-  function toggleMute() {
-    muted = !muted;
-    try { localStorage.setItem(SOUND_KEY, muted ? '1' : '0'); } catch (_) {}
-    if (audioCtx && masterGain) {
-      if (!muted) resumeAudio(audioCtx);
-      const now = audioCtx.currentTime;
-      masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_VOLUME, now, 0.015);
-    }
-    updateMuteButton();
-  }
-
   function initAudio() {
     if (audioCtx) return audioCtx;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -418,7 +508,7 @@
     try {
       audioCtx = new AC();
       masterGain = audioCtx.createGain();
-      masterGain.gain.value = muted ? 0 : MASTER_VOLUME;
+      masterGain.gain.value = volume;
       masterGain.connect(audioCtx.destination);
     } catch (_) {
       audioCtx = null;
@@ -429,7 +519,7 @@
 
   // Created lazily on the first sound so browsers don't block it before a user gesture.
   function ensureAudio() {
-    if (muted) return null;
+    if (volume <= 0) return null;
     const ctx = initAudio();
     if (!ctx) return null;
     resumeAudio(ctx);
@@ -1908,10 +1998,9 @@
       drag.els.forEach(el => { el.classList.add('dragging'); el.style.zIndex = 1000; el.style.boxShadow = ''; });
     }
     if (drag.active) {
-      // the dragged cards follow the pointer, lifted on touch
-      drag.els.forEach(el => { el.style.transform = 'translate(' + dx + 'px,' + (dy - drag.lift) + 'px)'; });
-      const p = dragPoint(e);
-      const t = pileAtPoint(p.x, p.y);
+      // The dragged cards follow the pointer exactly, so they never jump on lift.
+      drag.els.forEach(el => { el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'; });
+      const t = pileAtPoint(e.clientX, e.clientY);
       const ok = t && canPlace(drag.cards, t);
       document.querySelectorAll('.pile.hover').forEach(p => p.classList.remove('hover'));
       if (ok) {
@@ -1929,7 +2018,7 @@
       d.els.forEach(el => el.classList.remove('dragging'));
       return; // it was a click; the click handler deals with it
     }
-    const p = dragPoint(e);
+    const p = {x: e.clientX, y: e.clientY};
     drag = null;
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 0);
@@ -1942,24 +2031,9 @@
   function startDrag(e, src, srcPile, cards, els) {
     if (autoCompleting) return;
     e.preventDefault();
+    // No lift on touch: the cards stay under the finger and follow it from the first pixel.
     drag = {src, srcPile, cards, els, x0: e.clientX, y0: e.clientY, active: false,
-            touch: e.pointerType === 'touch', lift: 0, baseX: 0, baseY: 0};
-    if (drag.touch) {
-      // Touch: lift the cards above the finger so the target pile stays visible.
-      // FX_H is the card height.
-      drag.lift = FX_H * 0.95;
-      const r = els[0].getBoundingClientRect();
-      drag.baseX = r.left;
-      drag.baseY = r.top;
-    }
-  }
-
-  // The point used to find the drop pile. Mouse: the cursor. Touch: the centre
-  // of the lifted card's bottom edge, which sits above the finger.
-  function dragPoint(e) {
-    const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
-    if (!drag.touch) return {x: e.clientX, y: e.clientY};
-    return {x: drag.baseX + dx + CW / 2, y: drag.baseY + dy - drag.lift + FX_H};
+            touch: e.pointerType === 'touch'};
   }
 
   // A pile of n cards in one spot casts one shadow. Each extra card makes it
@@ -2085,9 +2159,10 @@
     }
     if (tallestY > 0) {
       const sab = insets.sab;
-      const barBottom = compactLandscape ? 0 : document.getElementById('bar').getBoundingClientRect().bottom;
-      // Room for a column's bottom card: screen - bar - bottom pad - gap - top row - the card itself.
-      const room = window.innerHeight - barBottom - (0.3 * CW + sab) - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+      const barH = compactLandscape ? 0 : document.getElementById('bar').getBoundingClientRect().height;
+      const bottomPad = PORT_MQ.matches ? 0 : (0.3 * CW + sab);
+      // Room for a column's bottom card: screen - top inset - bar - bottom pad - gap - top row - the card itself.
+      const room = window.innerHeight - insets.sat - barH - bottomPad - 0.25 * CW - 1.45 * CW - 1.45 * CW;
       const need = tallestY * CW;
       if (need > room) {
         const k = Math.max(0, room) / need;
@@ -2142,14 +2217,16 @@
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       undo();
+    } else if (e.key === 'Escape' && $settings.classList.contains('open')) {
+      closeSettings();
     }
   });
 
   window.newGame = newGame;
   window.undo = undo;
   window.autoComplete = autoComplete;
-  window.toggleMute = toggleMute;
-  updateMuteButton();
+  window.openSettings = openSettings;
+  updateVolumeUI();
   let resizeTimer = null;
   function relayout() { drag = null; layout(); render(); }
   window.addEventListener('resize', () => {
