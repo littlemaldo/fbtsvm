@@ -1,0 +1,2113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1b5e20">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Solitaire">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<title>Solitaire (Klondike)</title>
+<style>
+  :root {
+    --cw: 80px; /* card width; layout() scales it to the screen */
+    /* Safe areas: notch / Dynamic Island and home bar (0 on desktop) */
+    --sat: env(safe-area-inset-top);
+    --sar: env(safe-area-inset-right);
+    --sab: env(safe-area-inset-bottom);
+    --sal: env(safe-area-inset-left);
+  }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: #1b5e20;
+    color: #fff;
+    font-family: "Segoe UI", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    /* No pinch zoom or double-tap zoom, no rubber-band bounce */
+    touch-action: manipulation;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+  }
+  #bar {
+    width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(4px, 1.4vw, 14px);
+    /* stay clear of the Dynamic Island and the side notch */
+    padding: max(10px, var(--sat)) calc(10px + var(--sar)) 10px calc(10px + var(--sal));
+    font-size: clamp(10.5px, 2.95vw, 16px);
+    white-space: nowrap;
+  }
+  #bar button {
+    background: #fff;
+    color: #1b5e20;
+    border: 0;
+    padding: .4em .933em;
+    border-radius: 4px;
+    font-size: .9375em;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  #bar button:hover { background: #ddd; }
+  /* On touch screens, narrow windows and short landscape windows the buttons
+     get a 44 px tap height. Desktop windows stay as before. */
+  @media (pointer: coarse), (max-width: 800px), (max-height: 500px) {
+    #bar button { min-height: 44px; }
+  }
+  #bar #muteBtn { min-width: 6.94em; }
+  #bar #muteBtn.muted { background: #cfd8dc; color: #263238; }
+  #bar #muteBtn.muted:hover { background: #b0bec5; }
+  #bar button:disabled { opacity: .45; cursor: default; background: #fff; }
+  #bar .short { display: none; }
+  /* Narrow screens: drop the title, shorten the Auto Complete label */
+  @media (max-width: 800px) {
+    #bar .title { display: none; }
+    #bar .long { display: none; }
+    #bar .short { display: inline; }
+  }
+  /* Very narrow screens: tighter gaps and no fixed Sound width */
+  @media (max-width: 380px) {
+    #bar { gap: 3px; padding-left: calc(8px + var(--sal)); padding-right: calc(8px + var(--sar)); }
+    #bar #muteBtn { min-width: 0; }
+  }
+  #bar #autoBtn {
+    display: none;
+    background: #ffd600;
+    color: #1b2e12;
+    font-weight: 600;
+  }
+  #bar #autoBtn.show { display: inline-block; animation: autoPop .28s ease-out; }
+  #bar #autoBtn:hover { background: #ffe14d; }
+  @keyframes autoPop {
+    from { transform: scale(.75); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+  /* Phones held sideways: the buttons move to a left column, the title is
+     dropped, and the board gets the full height for bigger cards. */
+  @media (orientation: landscape) and (max-height: 540px) {
+    html { justify-content: center; }
+    body { flex-direction: row; align-items: stretch; width: 100%; }
+    #bar {
+      flex-direction: column;
+      justify-content: center;
+      align-items: stretch;
+      width: auto;
+      padding: max(8px, var(--sat)) 6px calc(8px + var(--sab)) calc(6px + var(--sal));
+      gap: 8px;
+      font-size: 13px;
+    }
+    #bar .title, #bar .long { display: none; }
+    #bar .short { display: inline; }
+    #bar button { width: 100%; }
+    #bar #muteBtn { min-width: 0; }
+    #bar #status, #bar #movesLabel { text-align: center; }
+    #game { margin: auto; padding-right: var(--sar); }
+  }
+  #game { display: flex; flex-direction: column; gap: calc(var(--cw) * .25); padding-bottom: calc(var(--cw) * .3 + var(--sab)); touch-action: none; }
+  .row { display: flex; gap: calc(var(--cw) * .15); }
+  .pile { position: relative; width: calc(var(--cw) * 1.05); min-height: calc(var(--cw) * 1.45); }
+  .pile.waste { width: calc(var(--cw) * 1.6); }
+  .slot {
+    width: var(--cw);
+    height: calc(var(--cw) * 1.4);
+    border: 2px dashed rgba(255,255,255,.35);
+    border-radius: calc(var(--cw) * .075);
+    box-sizing: border-box;
+  }
+  .card {
+    position: absolute;
+    top: 0; left: 0;
+    width: var(--cw);
+    height: calc(var(--cw) * 1.4);
+    border-radius: calc(var(--cw) * .075);
+    background: #fff;
+    color: #000;
+    border: 1px solid #999;
+    box-shadow: 0 1px 2px rgba(0,0,0,.38), 0 4px 9px rgba(0,0,0,.24);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    font-size: 15px;
+  }
+  .card.no-shadow { box-shadow: none; }
+  .card.face { border-color: #1c1c1c; }
+  .card .court { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: calc(var(--cw) * .0625); }
+  .card .court > svg { display: block; width: 100%; height: 100%; }
+  .card.facedown {
+    background: #c8202f;
+    border-color: #9d1622;
+    cursor: default;
+  }
+  .card.dragging { outline: 3px solid #ffd600; outline-offset: -1px; opacity: .85; cursor: grabbing; pointer-events: none; }
+  .pile.hover .slot { border: 2px solid #ffd600; }
+  #winFx {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    cursor: pointer;
+  }
+  #win {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(0,0,0,.6);
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 30px;
+    text-align: center;
+  }
+  #win button {
+    background: #ffd600;
+    border: 0;
+    padding: 10px 22px;
+    border-radius: 4px;
+    font-size: 18px;
+    cursor: pointer;
+  }
+  #win button.secondary { background: #fff; color: #1b5e20; }
+  #win button:hover { filter: brightness(.92); }
+  #win .win-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  #wintime { font-size: 20px; opacity: .9; }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <span class="title">Klondike Solitaire</span>
+    <button onclick="newGame()">New Game</button>
+    <button id="undoBtn" onclick="undo()" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="autoBtn" onclick="autoComplete()" title="Auto Complete"><span class="long">Auto Complete</span><span class="short">Auto</span></button>
+    <button id="muteBtn" onclick="toggleMute()" title="Mute sound effects" aria-pressed="false">🔊 Sound</button>
+    <span id="status"></span>
+    <span id="movesLabel"></span>
+  </div>
+  <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:var(--sat) var(--sar) var(--sab) var(--sal)"></div>
+  <div id="game">
+    <div class="row" id="topRow"></div>
+    <div class="row" id="tabRow"></div>
+  </div>
+  <canvas id="winFx"></canvas>
+  <div id="win">
+    <div>🎉 You Win!</div>
+    <div id="wintime"></div>
+    <div class="win-actions">
+      <button onclick="newGame()">Play Again</button>
+      <button class="secondary" onclick="undo()">Undo Last Move</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const RANKS = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+  const SUITS = ['♠','♥','♦','♣'];
+
+  let CW = 80;         // card width in px; scaled to the screen by layout()
+  let FX_W = 80, FX_H = 112;
+  // Short, wide screens (phones held sideways) get the compact landscape layout.
+  const LAND_MQ = window.matchMedia('(orientation: landscape) and (max-height: 540px)');
+  let compactLandscape = false;
+
+  // Size the cards so all 7 columns fit on the screen without scrolling.
+  // On a desktop window the width stays at 80 px, so the look does not change.
+  function layout() {
+    const barRect = document.getElementById('bar').getBoundingClientRect();
+    const sp = getComputedStyle(document.getElementById('safeProbe'));
+    const sal = parseFloat(sp.paddingLeft) || 0, sar = parseFloat(sp.paddingRight) || 0;
+    const sab = parseFloat(sp.paddingBottom) || 0;
+    const PAD = 8; // side margin in px
+    compactLandscape = LAND_MQ.matches;
+    let byW, byH, maxCw = 80;
+    if (compactLandscape) {
+      // Sideways phone: the bar is a left-hand column, so the board can use the full height.
+      byW = (window.innerWidth - barRect.width - sar - 2 * PAD) / 8.25; // 7 piles + 6 gaps
+      byH = (window.innerHeight - sab - 12) / 4.35; // top row, gap, starting column, bottom pad
+      maxCw = 84;
+    } else {
+      byW = (window.innerWidth - sal - sar - 2 * PAD - 14) / 7.9; // 7 cards + 6 gaps + card borders
+      byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
+    }
+    CW = Math.max(20, Math.floor(Math.min(maxCw, byW, byH) * 10) / 10);
+    document.documentElement.style.setProperty('--cw', CW + 'px');
+    FX_W = CW;
+    FX_H = CW * 1.4;
+  }
+
+  let stock = [], waste = [], foundations = [[],[],[],[]], tableau = [];
+  let moves = 0, startTime = null, elapsedMs = 0, clockTimer = null;
+  let drag = null; // {src, srcPile, cards, els, x0, y0, active}
+  let history = [];
+  let suppressClick = false;
+  let lastAutoClickAt = -1000;
+  let gameWon = false;
+  let winAnim = null;
+  let autoTimer = null;
+  let autoCompleting = false;
+
+  const $top = document.getElementById('topRow');
+  const $tab = document.getElementById('tabRow');
+  const $status = document.getElementById('status');
+  const $movesLabel = document.getElementById('movesLabel');
+  const $undoBtn = document.getElementById('undoBtn');
+  const $autoBtn = document.getElementById('autoBtn');
+  const $muteBtn = document.getElementById('muteBtn');
+  const $win = document.getElementById('win');
+  const $wintime = document.getElementById('wintime');
+  const $winFx = document.getElementById('winFx');
+
+  function fmtTime(ms) {
+    const s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  // Time counts only while the clock is running. The clock pauses when the
+  // page goes to the background, so a resumed game keeps its own time.
+  function totalElapsed() {
+    return elapsedMs + (startTime !== null ? Date.now() - startTime : 0);
+  }
+
+  function tick() {
+    $status.textContent = 'Time ' + fmtTime(totalElapsed());
+  }
+
+  function updateMoves() {
+    $movesLabel.textContent = 'Moves: ' + moves;
+  }
+
+  function updateUndoButton() {
+    $undoBtn.disabled = history.length === 0;
+  }
+
+  function startClock() {
+    clearInterval(clockTimer);
+    if (startTime === null) startTime = Date.now();
+    clockTimer = setInterval(tick, 500);
+    tick();
+  }
+
+  function pauseClock() {
+    if (startTime !== null) {
+      elapsedMs += Date.now() - startTime;
+      startTime = null;
+    }
+    clearInterval(clockTimer);
+    clockTimer = null;
+  }
+
+  // ---- Sound effects (synthesized with Web Audio, so the game stays one file) ----
+  const SOUND_KEY = 'klondike-muted';
+  const MASTER_VOLUME = 0.5;
+  const NOISE_SECONDS = 1;
+  const AUDIO_LOOKAHEAD = 0.024; // schedule slightly ahead so envelopes never start late and click
+  let audioCtx = null, masterGain = null, noiseBuffer = null;
+  let muted = false;
+  try { muted = localStorage.getItem(SOUND_KEY) === '1'; } catch (_) {}
+
+  function updateMuteButton() {
+    $muteBtn.textContent = muted ? '🔇 Muted' : '🔊 Sound';
+    $muteBtn.title = muted ? 'Unmute sound effects' : 'Mute sound effects';
+    $muteBtn.setAttribute('aria-pressed', String(muted));
+    $muteBtn.classList.toggle('muted', muted);
+  }
+
+  function resumeAudio(ctx) {
+    if (ctx.state !== 'suspended') return;
+    try {
+      const p = ctx.resume();
+      if (p && p.catch) p.catch(() => {});
+    } catch (_) {}
+  }
+
+  function toggleMute() {
+    muted = !muted;
+    try { localStorage.setItem(SOUND_KEY, muted ? '1' : '0'); } catch (_) {}
+    if (audioCtx && masterGain) {
+      if (!muted) resumeAudio(audioCtx);
+      const now = audioCtx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_VOLUME, now, 0.015);
+    }
+    updateMuteButton();
+  }
+
+  function initAudio() {
+    if (audioCtx) return audioCtx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : MASTER_VOLUME;
+      masterGain.connect(audioCtx.destination);
+    } catch (_) {
+      audioCtx = null;
+      masterGain = null;
+    }
+    return audioCtx;
+  }
+
+  // Created lazily on the first sound so browsers don't block it before a user gesture.
+  function ensureAudio() {
+    if (muted) return null;
+    const ctx = initAudio();
+    if (!ctx) return null;
+    resumeAudio(ctx);
+    return ctx;
+  }
+
+  // Unlock sound on the first touch, click or key press. iOS only lets a page
+  // make sound after a user gesture.
+  let audioUnlocked = false;
+  function unlockAudio() {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    const ctx = initAudio();
+    if (!ctx) return;
+    resumeAudio(ctx);
+    try {
+      // Play one silent sample to finish the unlock on iOS.
+      const b = ctx.createBufferSource();
+      b.buffer = ctx.createBuffer(1, 1, 22050);
+      b.connect(ctx.destination);
+      b.start(0);
+    } catch (_) {}
+  }
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    document.addEventListener(ev, unlockAudio, {capture: true, passive: true});
+  }
+
+  function getNoise(ctx) {
+    if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) return noiseBuffer;
+    noiseBuffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * NOISE_SECONDS), ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    return noiseBuffer;
+  }
+
+  function connectOut(ctx, node, pan = 0) {
+    if (pan && ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      node.connect(panner);
+      panner.connect(masterGain);
+      return panner;
+    }
+    node.connect(masterGain);
+    return null;
+  }
+
+  // Short filtered-noise burst: the basic ingredient for card swishes and taps.
+  function noiseBurst(ctx, {at = 0, dur = 0.08, vol = 0.2, freq = 1200, endFreq = null, q = 0.9, type = 'bandpass', pan = 0, attack = 0.004}) {
+    at = Math.max(at, ctx.currentTime + 0.008); // never schedule in the past
+    const src = ctx.createBufferSource();
+    src.buffer = getNoise(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(freq, at);
+    if (endFreq) filter.frequency.exponentialRampToValueAtTime(endFreq, at + dur);
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vol, at + attack); // smooth linear fade-in, no onset click
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    g.gain.linearRampToValueAtTime(0, at + dur + 0.008); // settle fully to silence
+    src.connect(filter);
+    filter.connect(g);
+    const out = connectOut(ctx, g, pan);
+    // Finished sounds unplug themselves so fast play never piles up idle nodes.
+    src.onended = () => { try { src.disconnect(); filter.disconnect(); g.disconnect(); if (out) out.disconnect(); } catch (_) {} };
+    const offset = Math.random() * Math.max(0, NOISE_SECONDS - dur - 0.06);
+    src.start(at, offset, dur + 0.03);
+    src.stop(at + dur + 0.04);
+  }
+
+  function tone(ctx, {at = 0, freq, endFreq = null, dur = 0.2, vol = 0.15, type = 'sine', attack = 0.008, pan = 0}) {
+    at = Math.max(at, ctx.currentTime + 0.008); // never schedule in the past
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, at);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, at + dur);
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vol, at + attack); // smooth linear fade-in, no onset click
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    g.gain.linearRampToValueAtTime(0, at + dur + 0.008); // settle fully to silence
+    osc.connect(g);
+    const out = connectOut(ctx, g, pan);
+    osc.onended = () => { try { osc.disconnect(); g.disconnect(); if (out) out.disconnect(); } catch (_) {} };
+    osc.start(at);
+    osc.stop(at + dur + 0.03);
+  }
+
+  // Drawing a card: a short, rounded paper swish with slight variation each time.
+  function playDraw() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const t = ctx.currentTime + AUDIO_LOOKAHEAD;
+    const dur = 0.22 + Math.random() * 0.035;   // short, but with a soft tail
+    const pitch = 0.92 + Math.random() * 0.16;  // subtle per-card pitch change
+    const level = 0.42 + Math.random() * 0.12;  // kept well under the move and shuffle levels
+
+    // Main swish: smooth band of noise gliding up then settling, no tonal click.
+    const src = ctx.createBufferSource();
+    src.buffer = getNoise(ctx);
+    src.playbackRate.value = pitch;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 0.8;
+    filter.frequency.setValueAtTime((520 + Math.random() * 140) * pitch, t);
+    filter.frequency.exponentialRampToValueAtTime((1350 + Math.random() * 350) * pitch, t + dur * 0.45);
+    filter.frequency.exponentialRampToValueAtTime((880 + Math.random() * 220) * pitch, t + dur);
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.17 * level, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.085 * level, t + dur * 0.55);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.gain.linearRampToValueAtTime(0, t + dur + 0.008);
+    src.connect(filter);
+    filter.connect(g);
+    const drawOut = connectOut(ctx, g, -0.04);
+    const drawOffset = Math.random() * Math.max(0, NOISE_SECONDS - (dur + 0.07) * pitch);
+    src.onended = () => { try { src.disconnect(); filter.disconnect(); g.disconnect(); if (drawOut) drawOut.disconnect(); } catch (_) {} };
+    src.start(t, drawOffset, dur + 0.03);
+    src.stop(t + dur + 0.04);
+
+    // Soft breath of air on top: smooth envelope, nothing sharp or crackly.
+    const airDur = 0.13 + Math.random() * 0.03;
+    const airRate = 0.96 + Math.random() * 0.08;
+    const airAt = t + 0.01;
+    const air = ctx.createBufferSource();
+    air.buffer = getNoise(ctx);
+    air.playbackRate.value = airRate;
+    const airFilter = ctx.createBiquadFilter();
+    airFilter.type = 'highpass';
+    airFilter.frequency.setValueAtTime(1400 + Math.random() * 300, airAt);
+    airFilter.Q.value = 0.4;
+    const airGain = ctx.createGain();
+    airGain.gain.value = 0;
+    airGain.gain.setValueAtTime(0, airAt);
+    airGain.gain.linearRampToValueAtTime(0.012 * level, airAt + 0.05);
+    airGain.gain.exponentialRampToValueAtTime(0.0001, airAt + airDur);
+    airGain.gain.linearRampToValueAtTime(0, airAt + airDur + 0.008);
+    air.connect(airFilter);
+    airFilter.connect(airGain);
+    const airOut = connectOut(ctx, airGain, 0.12);
+    const airOffset = Math.random() * Math.max(0, NOISE_SECONDS - (airDur + 0.07) * airRate);
+    air.onended = () => { try { air.disconnect(); airFilter.disconnect(); airGain.disconnect(); if (airOut) airOut.disconnect(); } catch (_) {} };
+    air.start(airAt, airOffset, airDur + 0.03);
+    air.stop(airAt + airDur + 0.04);
+  }
+
+  // A card landing on a pile: soft felt thump plus a crisp snap. `scale` < 1 for rapid auto-play.
+  function playMove(scale = 1) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const t = ctx.currentTime + AUDIO_LOOKAHEAD + Math.random() * 0.006;
+    const pitch = 0.92 + Math.random() * 0.16;
+    const bodyFreq = (148 + Math.random() * 38) * pitch;
+    const bodyDur = 0.075 + Math.random() * 0.025;
+    tone(ctx, {
+      at: t, freq: bodyFreq, endFreq: bodyFreq * (0.42 + Math.random() * 0.12),
+      dur: bodyDur, vol: (0.14 + Math.random() * 0.04) * scale,
+      type: 'sine', attack: 0.006, pan: (Math.random() * 2 - 1) * 0.06
+    });
+    const snapFreq = (1300 + Math.random() * 550) * pitch;
+    noiseBurst(ctx, {
+      at: t, dur: 0.065 + Math.random() * 0.025,
+      vol: (0.17 + Math.random() * 0.05) * scale,
+      freq: snapFreq, endFreq: snapFreq * (0.55 + Math.random() * 0.18),
+      q: 0.6 + Math.random() * 0.35, attack: 0.005 + Math.random() * 0.002,
+      pan: (Math.random() * 2 - 1) * 0.08
+    });
+    const tickFreq = 3000 + Math.random() * 1600;
+    noiseBurst(ctx, {
+      at: t + Math.random() * 0.006,
+      dur: 0.03 + Math.random() * 0.014,
+      vol: (0.04 + Math.random() * 0.025) * scale,
+      freq: tickFreq, q: 0.8 + Math.random() * 0.5,
+      attack: 0.005 + Math.random() * 0.003, pan: (Math.random() * 2 - 1) * 0.12
+    });
+  }
+
+  // Shuffling: a riffle of alternating ticks with a smooth swish and a final squared-up tap.
+  function playShuffle(scale = 1) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const t = ctx.currentTime + AUDIO_LOOKAHEAD;
+    const gain = scale * (1.34 + Math.random() * 0.1); // a little louder, with slight variation
+    const ticks = 11 + Math.floor(Math.random() * 5);
+    const spacing = 0.029 + Math.random() * 0.007;
+    const basePan = (Math.random() * 2 - 1) * 0.14;
+
+    for (let i = 0; i < ticks; i++) {
+      const at = t + i * spacing + Math.random() * 0.009;
+      const f = 1200 + Math.random() * 1900;
+      const last = i === ticks - 1;
+      noiseBurst(ctx, {
+        at,
+        dur: 0.032 + Math.random() * 0.014,
+        vol: (last ? 0.17 : 0.09 + Math.random() * 0.035) * gain,
+        freq: f,
+        endFreq: f * (0.64 + Math.random() * 0.22),
+        q: 0.7 + Math.random() * 0.45,
+        attack: 0.004 + Math.random() * 0.003,
+        pan: basePan + (i % 2 ? 1 : -1) * (0.24 + Math.random() * 0.16)
+      });
+    }
+
+    noiseBurst(ctx, {
+      at: t + Math.random() * 0.02,
+      dur: 0.5 + Math.random() * 0.07,
+      vol: 0.09 * gain,
+      freq: 400 + Math.random() * 130,
+      endFreq: 1250 + Math.random() * 450,
+      q: 0.45 + Math.random() * 0.15,
+      attack: 0.07 + Math.random() * 0.03
+    });
+
+    const tapAt = t + (ticks - 1) * spacing + 0.03 + Math.random() * 0.015;
+    const tapPitch = 0.9 + Math.random() * 0.2;
+    noiseBurst(ctx, {
+      at: tapAt,
+      dur: 0.085 + Math.random() * 0.02,
+      vol: 0.2 * gain,
+      freq: (640 + Math.random() * 130) * tapPitch,
+      endFreq: (330 + Math.random() * 70) * tapPitch,
+      q: 0.65 + Math.random() * 0.2,
+      attack: 0.006
+    });
+    tone(ctx, {
+      at: tapAt,
+      freq: (118 + Math.random() * 24) * tapPitch,
+      endFreq: (56 + Math.random() * 12) * tapPitch,
+      dur: 0.09 + Math.random() * 0.02,
+      vol: 0.15 * gain,
+      type: 'sine',
+      attack: 0.006
+    });
+  }
+
+  // Winning: a short bright fanfare that rings out over the card animation.
+  function playWin() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const t = ctx.currentTime + AUDIO_LOOKAHEAD + 0.01;
+    const note = (freq, at, dur, vol) => {
+      tone(ctx, {at: t + at, freq, dur, vol, type: 'triangle', attack: 0.016, pan: -0.12});
+      tone(ctx, {at: t + at, freq: freq * 2, dur: dur * 0.85, vol: vol * 0.26, type: 'sine', attack: 0.016, pan: 0.15});
+      tone(ctx, {at: t + at, freq, dur: dur * 0.9, vol: vol * 0.35, type: 'sine', attack: 0.018});
+    };
+    note(523.25, 0.00, 0.24, 0.12);   // C5
+    note(659.25, 0.12, 0.24, 0.12);   // E5
+    note(783.99, 0.24, 0.26, 0.125);  // G5
+    note(1046.50, 0.37, 0.42, 0.14);  // C6
+    note(1318.51, 0.56, 0.28, 0.11);  // E6
+    note(1567.98, 0.69, 0.26, 0.10);  // G6
+    note(1046.50, 0.86, 1.15, 0.13);  // final C major chord
+    note(1318.51, 0.86, 1.15, 0.105);
+    note(1567.98, 0.86, 1.15, 0.095);
+    tone(ctx, {at: t + 0.86, freq: 2093.00, dur: 0.9, vol: 0.045, type: 'sine', attack: 0.03, pan: 0.2});
+    noiseBurst(ctx, {at: t + 0.84, dur: 0.6, vol: 0.035, freq: 4200, endFreq: 5600, q: 0.5, attack: 0.14});
+  }
+
+  // ---- Save and resume ----
+  // The game is stored in localStorage after every change and when the page
+  // goes to the background (iOS closes background pages).
+  const SAVE_KEY = 'klondike-save-v1';
+
+  function clearSavedGame() {
+    try { localStorage.removeItem(SAVE_KEY); } catch (_) {}
+  }
+
+  function saveGame() {
+    if (gameWon) { clearSavedGame(); return; }
+    const pack = hist => JSON.stringify({
+      v: 1, stock, waste, foundations, tableau, moves,
+      elapsed: totalElapsed(), history: hist
+    });
+    try {
+      localStorage.setItem(SAVE_KEY, pack(history.slice(-40)));
+    } catch (_) {
+      // Storage full: keep the board, drop the undo history.
+      try { localStorage.setItem(SAVE_KEY, pack([])); } catch (_) {}
+    }
+  }
+
+  function validCard(c) {
+    return c && SUITS.includes(c.suit) && Number.isInteger(c.rank) &&
+      c.rank >= 1 && c.rank <= 13 && typeof c.faceUp === 'boolean';
+  }
+
+  // A saved board must hold all 52 cards, each exactly once.
+  function validPiles(s) {
+    if (!s || typeof s !== 'object') return false;
+    if (!Array.isArray(s.stock) || !Array.isArray(s.waste) ||
+        !Array.isArray(s.foundations) || !Array.isArray(s.tableau)) return false;
+    if (s.foundations.length !== 4 || s.tableau.length !== 7) return false;
+    const seen = new Set();
+    for (const pile of [s.stock, s.waste, ...s.foundations, ...s.tableau]) {
+      if (!Array.isArray(pile)) return false;
+      for (const c of pile) {
+        if (!validCard(c)) return false;
+        const k = c.suit + c.rank;
+        if (seen.has(k)) return false;
+        seen.add(k);
+      }
+    }
+    return seen.size === 52;
+  }
+
+  function loadGame() {
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (_) { s = null; }
+    if (!s || s.v !== 1 || !validPiles(s)) return false;
+    stock = s.stock;
+    waste = s.waste;
+    foundations = s.foundations;
+    tableau = s.tableau;
+    for (const c of stock) c.faceUp = false;
+    for (const c of waste) c.faceUp = true;
+    for (const f of foundations) for (const c of f) c.faceUp = true;
+    moves = Number.isFinite(s.moves) && s.moves >= 0 ? Math.floor(s.moves) : 0;
+    elapsedMs = Number.isFinite(s.elapsed) && s.elapsed >= 0 ? s.elapsed : 0;
+    history = Array.isArray(s.history)
+      ? s.history.filter(h => validPiles(h) && Number.isFinite(h.moves)).slice(-40)
+      : [];
+    drag = null;
+    lastAutoClickAt = -1000;
+    gameWon = false;
+    startTime = null;
+    updateMoves();
+    updateUndoButton();
+    render();
+    startClock();
+    return true;
+  }
+
+  // ---- Undo ----
+  function snapshot() {
+    return {
+      stock: stock.map(c => ({...c})),
+      waste: waste.map(c => ({...c})),
+      foundations: foundations.map(f => f.map(c => ({...c}))),
+      tableau: tableau.map(t => t.map(c => ({...c}))),
+      moves
+    };
+  }
+
+  function pushHistory() {
+    history.push(snapshot());
+    if (history.length > 300) history.shift();
+  }
+
+  function undo() {
+    stopAutoComplete();
+    if (!history.length) return;
+    const s = history.pop();
+    stopWinAnimation();
+    $win.style.display = 'none';
+    gameWon = false;
+    stock = s.stock;
+    waste = s.waste;
+    foundations = s.foundations;
+    tableau = s.tableau;
+    moves = s.moves;
+    drag = null;
+    lastAutoClickAt = -1000;
+    startClock();
+    updateMoves();
+    updateUndoButton();
+    render();
+    saveGame();
+  }
+
+  function newGame(playShuffleSound = true) {
+    stopAutoComplete();
+    stopWinAnimation();
+    $win.style.display = 'none';
+    const deck = [];
+    for (const s of SUITS)
+      for (let r = 1; r <= 13; r++) deck.push({suit: s, rank: r, faceUp: false});
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    stock = deck;
+    waste = [];
+    foundations = [[],[],[],[]];
+    tableau = [];
+    for (let t = 0; t < 7; t++) {
+      tableau.push([]);
+      for (let k = 0; k <= t; k++) {
+        const card = stock.pop();
+        card.faceUp = (k === t);
+        tableau[t].push(card);
+      }
+    }
+    history = [];
+    drag = null;
+    lastAutoClickAt = -1000;
+    gameWon = false;
+    moves = 0;
+    updateMoves();
+    updateUndoButton();
+    elapsedMs = 0;
+    startTime = null;
+    startClock();
+    render();
+    if (playShuffleSound) playShuffle();
+    saveGame();
+  }
+
+  const isRed = c => c.suit === '♥' || c.suit === '♦';
+
+  function canToFoundation(card, fi) {
+    const f = foundations[fi];
+    if (f.length === 0) return card.rank === 1;
+    const top = f[f.length - 1];
+    return top.suit === card.suit && card.rank === top.rank + 1;
+  }
+
+  function canToTableau(card, ti) {
+    const t = tableau[ti];
+    if (t.length === 0) return card.rank === 13; // only Kings on empty
+    const top = t[t.length - 1];
+    return isRed(top) !== isRed(card) && card.rank === top.rank - 1;
+  }
+
+  // Is a tableau run selectable (face-up descending alternating colors)?
+  function isRun(cards) {
+    for (let i = 0; i < cards.length; i++) {
+      if (!cards[i].faceUp) return false;
+      if (i > 0) {
+        const prev = cards[i - 1], cur = cards[i];
+        if (isRed(prev) === isRed(cur) || cur.rank !== prev.rank - 1) return false;
+      }
+    }
+    return true;
+  }
+
+  // Pure check: can this set of cards legally land on the target pile?
+  function canPlace(cards, target) {
+    if (target.kind === 'foundation') {
+      return cards.length === 1 && canToFoundation(cards[0], target.index);
+    }
+    if (target.kind === 'tableau') {
+      if (tableau[target.index].length === 0) return cards[0].rank === 13; // a King, or a run led by a King
+      return canToTableau(cards[0], target.index);
+    }
+    return false; // stock and waste are never drop targets
+  }
+
+  function removeCards(src, srcPile, n) {
+    if (src === 'waste') {
+      waste.splice(waste.length - n, n);
+    } else if (src === 'foundation') {
+      foundations[srcPile].splice(foundations[srcPile].length - n, n);
+    } else {
+      const t = tableau[srcPile];
+      t.splice(t.length - n, n);
+      if (t.length > 0 && !t[t.length - 1].faceUp) t[t.length - 1].faceUp = true;
+    }
+  }
+
+  // The single place where a move is applied (no side effects anywhere else).
+  function doMove(cards, src, srcPile, target, recordHistory = true) {
+    if (recordHistory) pushHistory();
+    removeCards(src, srcPile, cards.length);
+    if (target.kind === 'foundation') foundations[target.index].push(...cards);
+    else tableau[target.index].push(...cards);
+    moves++;
+    updateMoves();
+    render();
+    playMove(autoCompleting ? 0.45 : 1);
+    checkWin();
+    saveGame();
+  }
+
+  // Win route 2: every Ace must be at the bottom of a full King-down-to-Ace
+  // tableau run, so all four suits must be built out in the tableau.
+  function findTableauWinCols() {
+    const cols = [];
+    for (let ti = 0; ti < 7; ti++) {
+      const col = tableau[ti];
+      if (col.length !== 13) continue;
+      let ok = true;
+      for (let i = 0; i < 13; i++) {
+        const c = col[i];
+        if (!c.faceUp || c.rank !== 13 - i) { ok = false; break; }
+        if (i > 0 && isRed(col[i - 1]) === isRed(c)) { ok = false; break; }
+      }
+      if (ok) cols.push(ti);
+    }
+    return cols;
+  }
+
+  function tableauRunWin() {
+    const cols = findTableauWinCols();
+    if (cols.length < 4) return false;
+    const aces = new Set(cols.map(ti => tableau[ti][12].suit));
+    return aces.size === 4; // all four Aces are at the bottoms of those stacks
+  }
+
+  // Win = every suit stacked in its foundation from Ace up to King,
+  // or all four Aces sitting at the bottom of four full King-to-Ace tableau stacks.
+  function checkWin() {
+    if (gameWon) return;
+    if (foundations.every(f => f.length === 13) || tableauRunWin()) {
+      gameWon = true;
+      pauseClock();
+      $wintime.textContent = 'Time completed: ' + fmtTime(elapsedMs) + '  •  Moves: ' + moves;
+      $win.style.display = 'none';
+      updateAutoCompleteButton();
+      playWin();
+      startWinAnimation();
+    }
+  }
+
+  function draw() {
+    if (stock.length === 0 && waste.length === 0) return;
+    pushHistory();
+    let recycled = false;
+    if (stock.length === 0) {
+      stock = waste.reverse();
+      stock.forEach(c => c.faceUp = false);
+      waste = [];
+      recycled = true;
+    } else {
+      const card = stock.pop();
+      card.faceUp = true;
+      waste.push(card);
+    }
+    render();
+    // Flipping the waste back into the stock gets a short riffle; a normal draw gets a swish.
+    if (recycled) playShuffle(0.7);
+    else playDraw();
+    saveGame();
+  }
+
+  // Single click: automatically make a legal move for this card or run.
+  // Single cards try the foundations first, then the tableau.
+  // Multi-card runs go to the best tableau target (non-empty piles preferred).
+  function autoMove(src, srcPile, cards) {
+    if (!cards || !cards.length) return false;
+    const pile = src === 'waste' ? waste : src === 'foundation' ? foundations[srcPile] : tableau[srcPile];
+    if (!pile || cards.length > pile.length) return false;
+    for (let i = 0; i < cards.length; i++) {
+      if (pile[pile.length - cards.length + i] !== cards[i]) return false;
+    }
+    const single = cards.length === 1;
+    if (!single && !isRun(cards)) return false;
+
+    // Send a single card to a foundation slot. An Ace goes to the slot that
+    // matches its suit first, then to the next open slot. A card that sits in
+    // a foundation never hops to another foundation slot.
+    const toFoundation = () => {
+      if (src === 'foundation') return false;
+      const card = cards[0];
+      const order = [0, 1, 2, 3];
+      if (cards.length === 1 && card.rank === 1) order.unshift(SUITS.indexOf(card.suit));
+      for (const k of order) {
+        if (canToFoundation(card, k)) {
+          doMove(cards, src, srcPile, {kind: 'foundation', index: k});
+          return true;
+        }
+      }
+      return false;
+    };
+    const toTableau = () => {
+      let best = -1, bestScore = -Infinity;
+      for (let ti = 0; ti < 7; ti++) {
+        if (src === 'tableau' && ti === srcPile) continue;
+        if (!canPlace(cards, {kind: 'tableau', index: ti})) continue;
+        let score;
+        if (tableau[ti].length === 0) {
+          // Don't move a whole tableau column onto another empty column.
+          if (src === 'tableau' && tableau[srcPile].length === cards.length) continue;
+          score = 0;
+        } else {
+          score = 1000 + tableau[ti].length;
+        }
+        if (score > bestScore) { bestScore = score; best = ti; }
+      }
+      if (best === -1) return false;
+      doMove(cards, src, srcPile, {kind: 'tableau', index: best});
+      return true;
+    };
+
+    // An Ace in a foundation slot goes down to an open 2 in the tableau first
+    // (it can finish a King-to-Ace run). All other single cards, including an
+    // Ace from the stock, waste or tableau, try the foundations first.
+    if (!single) return toTableau();
+    if (cards[0].rank === 1 && src === 'foundation') return toTableau() || toFoundation();
+    return toFoundation() || toTableau();
+  }
+
+  function tryClickMove(src, srcPile, cards) {
+    if (suppressClick || autoCompleting) return false; // ignore clicks after a drag or during auto-complete
+    const now = performance.now();
+    if (now - lastAutoClickAt < 240) return false; // double-click shouldn't chain moves
+    const moved = autoMove(src, srcPile, cards);
+    if (moved) lastAutoClickAt = now;
+    return moved;
+  }
+
+  // ---- Auto Complete ----
+  function findAutoCompleteMove() {
+    let best = null;
+    for (let ti = 0; ti < 7; ti++) {
+      const col = tableau[ti];
+      if (!col || !col.length) continue;
+      const card = col[col.length - 1];
+      if (!card.faceUp) continue;
+      const legal = [];
+      for (let fi = 0; fi < 4; fi++) {
+        if (canToFoundation(card, fi)) legal.push(fi);
+      }
+      if (!legal.length) continue;
+      // If several empty foundations accept an Ace, prefer the one matching its suit.
+      const suitIdx = SUITS.indexOf(card.suit);
+      const fi = legal.includes(suitIdx) ? suitIdx : legal[0];
+      if (!best || card.rank < best.card.rank || (card.rank === best.card.rank && fi < best.fi)) {
+        best = {ti, fi, card};
+      }
+    }
+    return best;
+  }
+
+  // Once the stock and waste are empty and no tableau card is face down,
+  // all remaining cards can legally be sent to the foundations.
+  function canAutoComplete() {
+    if (gameWon || autoCompleting) return false;
+    if (stock.length !== 0 || waste.length !== 0) return false;
+    for (const col of tableau) {
+      if (!col) continue;
+      for (const c of col) if (!c.faceUp) return false;
+    }
+    return findAutoCompleteMove() !== null;
+  }
+
+  function updateAutoCompleteButton() {
+    $autoBtn.classList.toggle('show', canAutoComplete() && !winAnim);
+  }
+
+  function stopAutoComplete() {
+    autoCompleting = false;
+    if (autoTimer !== null) {
+      clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+    updateAutoCompleteButton();
+  }
+
+  function autoComplete() {
+    if (autoCompleting || gameWon || !canAutoComplete()) return;
+    if (!findAutoCompleteMove()) return;
+    pushHistory(); // one Undo reverts the whole auto-complete run
+    autoCompleting = true;
+    lastAutoClickAt = -1000;
+    updateAutoCompleteButton();
+
+    const step = () => {
+      if (!autoCompleting) return;
+      const m = findAutoCompleteMove();
+      if (!m) {
+        autoCompleting = false;
+        updateAutoCompleteButton();
+        checkWin();
+        return;
+      }
+      doMove([m.card], 'tableau', m.ti, {kind: 'foundation', index: m.fi}, false);
+      if (gameWon || !autoCompleting) {
+        autoCompleting = false;
+        updateAutoCompleteButton();
+        return;
+      }
+      autoTimer = setTimeout(() => { autoTimer = null; step(); }, 60);
+    };
+    step();
+  }
+
+  // ---- Classic court-card artwork (J / Q / K) ----
+  const CT_INK = '#1c1c1c';
+  const CT_GOLD = '#f2c230';
+  const CT_GOLD_D = '#c99518';
+  const CT_GOLD_L = '#ffe68a';
+  const CT_CREAM = '#fff4d6';
+  const CT_WHITE = '#fffdf7';
+  const CT_SKIN = '#f5d2ad';
+  const CT_SKIN_D = '#e3b187';
+
+  const CT_SUIT_D = {
+    '♥': 'M50 88 C22 68 8 50 8 32 C8 16 20 6 34 6 C42 6 47 10 50 17 C53 10 58 6 66 6 C80 6 92 16 92 32 C92 50 78 68 50 88 Z',
+    '♦': 'M50 3 L90 50 L50 97 L10 50 Z',
+    '♠': 'M50 5 C38 20 8 42 8 65 C8 80 19 88 31 88 C39 88 44 84 47 79 C47 88 44 93 36 97 L64 97 C56 93 53 88 53 79 C56 84 61 88 69 88 C81 88 92 80 92 65 C92 42 62 20 50 5 Z',
+    '♣': 'M50 4 C39 4 31 13 31 24 C31 29 33 33 36 36 C25 32 11 38 11 53 C11 66 22 75 35 75 C42 75 47 71 50 66 C50 79 44 90 33 97 L67 97 C56 90 50 79 50 66 C53 71 58 75 65 75 C78 75 89 66 89 53 C89 38 75 32 64 36 C67 33 69 29 69 24 C69 13 61 4 50 4 Z'
+  };
+
+  // Each suit gets its own classic court palette: A = main robe colour, C = secondary, B = gold.
+  const CT_THEME = {
+    '♥': {ink: '#d32f2f', A: '#c62828', C: '#1f4e9e', darkA: '#861414'},
+    '♦': {ink: '#d32f2f', A: '#1f4e9e', C: '#c62828', darkA: '#15376f'},
+    '♠': {ink: '#171717', A: '#1d3b70', C: '#c62828', darkA: '#12264a'},
+    '♣': {ink: '#171717', A: '#b3261e', C: '#1f4e9e', darkA: '#781711'}
+  };
+
+  // The torso bottom is symmetric about x=55 so the two mirrored halves join with no step at y=100.
+  const CT_TORSO = 'M 34 53 L 58 53 Q 72 54 82 63 L 102 102 L 8 102 L 14 68 Q 22 57 34 53 Z';
+  // The centre panel stops above the seam so only the continuous robe pattern crosses the middle.
+  const CT_CENTER = 'M 33 54 L 59 54 L 64.5 86 L 27.5 86 Z';
+
+  let ctSeq = 0;
+
+  function ctSuit(suit, cx, cy, size, fill, rot) {
+    const s = size / 100;
+    const r = rot ? ' rotate(' + rot + ')' : '';
+    return '<path d="' + CT_SUIT_D[suit] + '" transform="translate(' + cx + ' ' + cy + ')' + r +
+      ' scale(' + s.toFixed(4) + ') translate(-50 -50)" fill="' + fill + '"/>';
+  }
+
+  function ctIndex(rank, suit, t) {
+    // "10" keeps natural digit shapes at a slightly smaller size, so it stays readable.
+    const r = rank === '10'
+      ? '<text x="16.3" y="30.5" text-anchor="middle" font-family="\'Segoe UI\', Arial, sans-serif" ' +
+        'font-size="25" font-weight="700" fill="' + t.ink + '">10</text>'
+      : '<text x="13" y="30.5" text-anchor="middle" font-family="\'Segoe UI\', Arial, sans-serif" ' +
+        'font-size="29" font-weight="700" fill="' + t.ink + '">' + rank + '</text>';
+    return r + ctSuit(suit, 13, 43.5, 17, t.ink);
+  }
+
+  // ---- Robe patterns (clipped to the torso / centre panel) ----
+  function ctTorsoPattern(rank, t, uid) {
+    let s = '<g clip-path="url(#' + uid + '-torso)">';
+    if (rank === 'K') {
+      s += '<rect x="0" y="45" width="110" height="60" fill="' + t.C + '"/>';
+      for (let i = -80; i < 150; i += 18) {
+        s += '<path d="M ' + i + ' 106 L ' + (i + 58) + ' 48" stroke="' + CT_GOLD + '" stroke-width="7"/>';
+        s += '<path d="M ' + i + ' 106 L ' + (i + 58) + ' 48" stroke="' + t.A + '" stroke-width="2.6"/>';
+      }
+    } else if (rank === 'Q') {
+      s += '<rect x="0" y="45" width="110" height="60" fill="' + t.A + '"/>';
+      for (let i = -46; i < 150; i += 11.5) {
+        s += '<path d="M ' + i + ' 104 L ' + (i + 56) + ' 48" stroke="' + CT_GOLD + '" stroke-width="2.1" fill="none"/>';
+        s += '<path d="M ' + (i + 56) + ' 104 L ' + i + ' 48" stroke="' + CT_GOLD + '" stroke-width="2.1" fill="none"/>';
+      }
+    } else {
+      s += '<rect x="0" y="45" width="110" height="60" fill="' + t.C + '"/>';
+      for (let x = -22; x < 130; x += 16) {
+        s += '<rect x="' + x + '" y="48" width="6" height="58" fill="' + t.A + '"/>';
+        s += '<rect x="' + (x + 6) + '" y="48" width="3.8" height="58" fill="' + CT_GOLD + '"/>';
+      }
+    }
+    s += '</g>';
+    s += '<path d="' + CT_TORSO + '" fill="none" stroke="' + CT_INK + '" stroke-width="1.8" stroke-linejoin="round"/>';
+    return s;
+  }
+
+  function ctCenterPattern(rank, t, uid) {
+    const top = 54, bot = 86;
+    const xl = y => 33 + (y - top) * (27.5 - 33) / (bot - top);
+    const xr = y => 59 + (y - top) * (64.5 - 59) / (bot - top);
+    const rows = 5, cols = rank === 'J' ? 5 : 4;
+    const c1 = rank === 'Q' ? CT_GOLD : t.A;
+    const c2 = rank === 'Q' ? t.C : CT_GOLD;
+    let fills = '', lines = '';
+    for (let r = 0; r < rows; r++) {
+      const ya = top + (bot - top) * r / rows;
+      const yb = top + (bot - top) * (r + 1) / rows;
+      const la = xl(ya), ra = xr(ya), lb = xl(yb), rb = xr(yb);
+      for (let c = 0; c < cols; c++) {
+        const u0 = c / cols, u1 = (c + 1) / cols;
+        const pts = [
+          (la + (ra - la) * u0).toFixed(2) + ',' + ya.toFixed(2),
+          (la + (ra - la) * u1).toFixed(2) + ',' + ya.toFixed(2),
+          (lb + (rb - lb) * u1).toFixed(2) + ',' + yb.toFixed(2),
+          (lb + (rb - lb) * u0).toFixed(2) + ',' + yb.toFixed(2)
+        ].join(' ');
+        fills += '<polygon points="' + pts + '" fill="' + (((r + c) % 2 === 0) ? c1 : c2) + '"/>';
+      }
+      lines += '<path d="M ' + la.toFixed(2) + ' ' + ya.toFixed(2) + ' L ' + ra.toFixed(2) + ' ' + ya.toFixed(2) +
+        '" stroke="' + CT_INK + '" stroke-width="0.9" fill="none"/>';
+    }
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols;
+      lines += '<path d="M ' + (xl(top) + (xr(top) - xl(top)) * u).toFixed(2) + ' ' + top +
+        ' L ' + (xl(bot) + (xr(bot) - xl(bot)) * u).toFixed(2) + ' ' + bot +
+        '" stroke="' + CT_INK + '" stroke-width="0.9" fill="none"/>';
+    }
+    lines += '<path d="M ' + xl(bot) + ' ' + bot + ' L ' + xr(bot) + ' ' + bot + '" stroke="' + CT_INK + '" stroke-width="1.5" fill="none"/>';
+    return '<g clip-path="url(#' + uid + '-center)">' + fills + lines + '</g>' +
+      '<path d="' + CT_CENTER + '" fill="none" stroke="' + CT_INK + '" stroke-width="1.7" stroke-linejoin="round"/>';
+  }
+
+  // ---- Held objects ----
+  function ctProp(rank, suit, t) {
+    if (rank === 'K') {
+      if (suit === '♣') {
+        return '<g>' +
+          '<rect x="89.2" y="42" width="3.4" height="15" rx="1" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.15"/>' +
+          '<rect x="85.2" y="46.2" width="11.4" height="3.3" rx="1" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.15"/>' +
+          '<circle cx="91" cy="61" r="8.2" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.5"/>' +
+          '<path d="M82.8 57.2 Q91 62.8 99.2 57.2 L98.6 61.6 Q91 67 83.4 61.6 Z" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="1.1"/>' +
+          '<circle cx="86.6" cy="61.3" r="1.35" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.6"/>' +
+          '<circle cx="91" cy="62.7" r="1.45" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.6"/>' +
+          '<circle cx="95.4" cy="61.3" r="1.35" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.6"/>' +
+          '</g>';
+      }
+      return '<g>' +
+        '<path d="M96 5 L100 13 L98.9 55 L93.1 55 L92 13 Z" fill="#e9eef5" stroke="' + CT_INK + '" stroke-width="1.35" stroke-linejoin="round"/>' +
+        '<path d="M96 9 L96 52" stroke="#99a9bb" stroke-width="1" fill="none"/>' +
+        '<rect x="88" y="55" width="16" height="4.6" rx="2.2" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.3"/>' +
+        '<rect x="93.5" y="59.6" width="5" height="12" rx="1.8" fill="' + t.A + '" stroke="' + CT_INK + '" stroke-width="1.25"/>' +
+        '<path d="M93.8 62.5 L98.2 61 M93.8 66 L98.2 64.5 M93.8 69.5 L98.2 68" stroke="' + CT_GOLD + '" stroke-width="1.1" fill="none"/>' +
+        '<circle cx="96" cy="74.4" r="3.2" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.3"/>' +
+        '</g>';
+    }
+    if (rank === 'Q') {
+      let petals = '';
+      for (let i = 0; i < 5; i++) {
+        petals += '<ellipse cx="92" cy="37.8" rx="3.05" ry="3.85" fill="#c62828" stroke="' + CT_INK +
+          '" stroke-width="1.2" transform="rotate(' + (i * 72) + ' 92 43.5)"/>';
+      }
+      return '<g>' +
+        '<path d="M94 95 Q96 80 93 68 Q90 57 92 45" fill="none" stroke="' + CT_INK + '" stroke-width="3.6" stroke-linecap="round"/>' +
+        '<path d="M94 95 Q96 80 93 68 Q90 57 92 45" fill="none" stroke="#1f4e9e" stroke-width="2" stroke-linecap="round"/>' +
+        '<path d="M94 79 Q85 73 81.5 78 Q85 83 93.5 83 Z" fill="#1f4e9e" stroke="' + CT_INK + '" stroke-width="1.25" stroke-linejoin="round"/>' +
+        '<path d="M92.5 81 Q88 78.5 84.5 78" stroke="' + CT_GOLD + '" stroke-width="0.9" fill="none"/>' +
+        '<path d="M94 65 Q101 59 104 64 Q100 69.5 94 69 Z" fill="#1f4e9e" stroke="' + CT_INK + '" stroke-width="1.25" stroke-linejoin="round"/>' +
+        '<path d="M95 67.5 Q99 64.5 102 64.5" stroke="' + CT_GOLD + '" stroke-width="0.9" fill="none"/>' +
+        petals +
+        '<circle cx="92" cy="43.5" r="2.75" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1"/>' +
+        '<circle cx="91.2" cy="42.7" r="0.75" fill="' + CT_WHITE + '"/>' +
+        '</g>';
+    }
+    // Jack: halberd
+    return '<g>' +
+      '<path d="M96.5 3 L101 12 L99.5 24 L93.5 24 L92 12 Z" fill="#e9eef5" stroke="' + CT_INK + '" stroke-width="1.3" stroke-linejoin="round"/>' +
+      '<path d="M95.5 7 L95.5 21" stroke="#99a9bb" stroke-width="1" fill="none"/>' +
+      '<path d="M94.2 24 Q82 21 80.5 29 Q80 36 88 38 L95.5 35 Z" fill="#e9eef5" stroke="' + CT_INK + '" stroke-width="1.35" stroke-linejoin="round"/>' +
+      '<path d="M85 26 Q82 29 84 34" stroke="#99a9bb" stroke-width="1" fill="none"/>' +
+      '<rect x="94.2" y="33" width="4.6" height="3.2" rx="1" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1"/>' +
+      '<rect x="94.6" y="36" width="3.8" height="59" fill="' + t.A + '" stroke="' + CT_INK + '" stroke-width="1.2"/>' +
+      '<path d="M94.6 48 L98.4 46.5 M94.6 62 L98.4 60.5 M94.6 78 L98.4 76.5" stroke="' + CT_GOLD + '" stroke-width="1.4" fill="none"/>' +
+      '<path d="M98 36 Q104 42 101 50 Q100 43 97.5 40 Z" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="1" stroke-linejoin="round"/>' +
+      '</g>';
+  }
+
+  function ctSleeve(t, rank) {
+    const fill = rank === 'Q' ? t.C : t.A;
+    return '<g>' +
+      '<path d="M67 57 Q80 57 88.5 64.5 L85.5 75.5 Q75 76.5 62 84 Z" fill="' + fill + '" stroke="' + CT_INK + '" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '<path d="M70 60.5 Q78 61.5 84.5 66" fill="none" stroke="' + CT_GOLD + '" stroke-width="2.2" stroke-linecap="round"/>' +
+      '<path d="M65.5 68.5 Q73.5 69 80.5 73.5" fill="none" stroke="' + CT_GOLD + '" stroke-width="1.35" stroke-linecap="round" opacity=".95"/>' +
+      '<path d="M75.5 63.2 L77.8 64.6 M73.6 66.6 L76 68 M71.4 70 L73.8 71.4" stroke="' + CT_GOLD + '" stroke-width="1.15" stroke-linecap="round"/>' +
+      '<path d="M83 63.4 L89.8 66.2 L87.2 74.6 L81 71.4 Z" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.25" stroke-linejoin="round"/>' +
+      '<ellipse cx="91.2" cy="68.5" rx="4.35" ry="5.45" transform="rotate(-22 91.2 68.5)" fill="' + CT_SKIN + '" stroke="' + CT_INK + '" stroke-width="1.4"/>' +
+      '<path d="M89.4 64.6 Q92 65.8 93.4 68 M88.8 67.5 Q91.4 68.6 92.8 70.5" fill="none" stroke="' + CT_INK + '" stroke-width="0.9" stroke-linecap="round" opacity=".6"/>' +
+      '</g>';
+  }
+
+  function ctNeck() {
+    return '<rect x="41.5" y="40" width="9" height="15" fill="' + CT_SKIN + '" stroke="' + CT_INK + '" stroke-width="1.2"/>';
+  }
+
+  // ---- Collars / necklines ----
+  function ctCollar(rank, suit, t) {
+    if (rank === 'K') {
+      const wing = '<path d="M33 50 Q21 52 15 64 Q24 68.5 38 63 Q42 60.5 46 57 L46 55 Q39 55 33 50 Z" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="1.6" stroke-linejoin="round"/>' +
+        '<circle cx="22" cy="59.6" r="0.95" fill="' + CT_INK + '"/><circle cx="28.5" cy="58.4" r="0.95" fill="' + CT_INK + '"/>' +
+        '<circle cx="34.5" cy="60.8" r="0.95" fill="' + CT_INK + '"/>';
+      return wing + '<g transform="translate(92 0) scale(-1 1)">' + wing + '</g>';
+    }
+    if (rank === 'Q') {
+      return '<g>' +
+        '<path d="M33 52.5 Q39 60 46 61.5 Q53 60 59 52.5 Z" fill="' + CT_SKIN + '" stroke="' + CT_INK + '" stroke-width="1.4" stroke-linejoin="round"/>' +
+        '<path d="M33.5 54 Q39.5 60.8 46 62.3 Q52.5 60.8 58.5 54" fill="none" stroke="' + CT_INK + '" stroke-width="4" stroke-linecap="round"/>' +
+        '<path d="M33.5 54 Q39.5 60.8 46 62.3 Q52.5 60.8 58.5 54" fill="none" stroke="' + CT_GOLD + '" stroke-width="2.2" stroke-linecap="round"/>' +
+        '</g>';
+    }
+    // Jack: V-shaped gold collar
+    return '<g>' +
+      '<path d="M35 53 L46 64 L57 53 Z" fill="' + CT_SKIN + '" stroke="' + CT_INK + '" stroke-width="1.25" stroke-linejoin="round"/>' +
+      '<path d="M32 51.5 L46 61 L60 51.5 L63.5 58 L46 70.5 L28.5 58 Z" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.55" stroke-linejoin="round"/>' +
+      '<path d="M30.5 57.5 L46 67.5 L61.5 57.5" fill="none" stroke="' + CT_CREAM + '" stroke-width="1" opacity=".9"/>' +
+      '</g>';
+  }
+
+  function ctBrooch(rank, suit, t) {
+    if (rank === 'Q') {
+      return '<g>' +
+        '<path d="M46 59.2 L50.2 64 L46 69.2 L41.8 64 Z" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="1.4" stroke-linejoin="round"/>' +
+        '<path d="M46 60.8 L48.6 64 L46 67.6 L43.4 64 Z" fill="none" stroke="' + CT_GOLD + '" stroke-width="0.9"/>' +
+        '<circle cx="46" cy="64" r="1.15" fill="' + CT_GOLD + '"/>' +
+        '</g>';
+    }
+    const r = rank === 'K' ? 5.4 : 4.3;
+    const cy = rank === 'K' ? 61.5 : 62;
+    return '<g>' +
+      '<circle cx="46" cy="' + cy + '" r="' + r + '" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.45"/>' +
+      '<circle cx="46" cy="' + cy + '" r="' + (r - 1.6) + '" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.9"/>' +
+      ctSuit(suit, 46, cy + 0.1, r * 1.55, t.ink) +
+      '</g>';
+  }
+
+  // ---- Heads ----
+  function ctFaceBase() {
+    return '<path d="M35.5 24 Q35 16 46 15.5 Q57 16 56.5 24 L55.5 34 Q54.5 41 46 44.5 Q37.5 41 36.5 34 Z" fill="' + CT_SKIN + '" stroke="' + CT_INK + '" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '<path d="M54.2 25 Q55.2 33 52.2 38.6 Q49.6 42.2 46 44.2 Q51.4 39.6 51.8 33.5 Z" fill="' + CT_SKIN_D + '" opacity=".5"/>';
+  }
+
+  function ctEyes() {
+    const eye = '<g>' +
+      '<path d="M38.3 29.3 Q41.2 27.3 44.3 29.2 Q41.5 31.2 38.3 29.3 Z" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="0.85" stroke-linejoin="round"/>' +
+      '<circle cx="41.4" cy="29.2" r="1.15" fill="' + CT_INK + '"/>' +
+      '<path d="M38 25.6 Q41 24 44.4 25.5" fill="none" stroke="' + CT_INK + '" stroke-width="1.25" stroke-linecap="round"/>' +
+      '</g>';
+    return eye + '<g transform="translate(92 0) scale(-1 1)">' + eye + '</g>';
+  }
+
+  function ctNose() {
+    return '<path d="M46 28.4 L45.3 34.2 Q46.2 35.3 47.8 34.5" fill="none" stroke="' + CT_INK + '" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>';
+  }
+
+  function ctHead(rank, suit, t) {
+    let s = '';
+    if (rank === 'K') {
+      const hairColor = '#e9eef4', hairLine = '#95a5b7';
+      const side = '<path d="M37 18 Q27 19 23 28 Q20 35 23.5 41 Q26 47 31.5 50 Q36 50 37 45 Q34 42 35 36 Z" fill="' + hairColor + '" stroke="' + CT_INK + '" stroke-width="1.4" stroke-linejoin="round"/>' +
+        '<path d="M27 30 Q25 35 28 39 M31 26 Q28 32 31 37" fill="none" stroke="' + hairLine + '" stroke-width="1" stroke-linecap="round"/>';
+      s += side + '<g transform="translate(92 0) scale(-1 1)">' + side + '</g>';
+      s += ctFaceBase() + ctEyes() + ctNose();
+      // Full beard and moustache
+      s += '<path d="M35.8 33.5 Q33.8 41 36.2 48 Q39.4 54.5 46 58 Q52.6 54.5 55.8 48 Q58.2 41 56.2 33.5 Q53.4 38.2 49.6 39.6 Q46 40.4 42.4 39.6 Q38.6 38.2 35.8 33.5 Z" fill="' + hairColor + '" stroke="' + CT_INK + '" stroke-width="1.5" stroke-linejoin="round"/>';
+      s += '<path d="M46 36.2 Q42.4 34.8 38.2 37.6 Q41.4 39.8 46 38.6 Q50.6 39.8 53.8 37.6 Q49.6 34.8 46 36.2 Z" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="1.2" stroke-linejoin="round"/>';
+      s += '<path d="M38.8 44 Q42 47.2 46 46.4 Q50 47.2 53.2 44 M41.4 49.2 Q43.5 52.4 46 53.2 Q48.5 52.4 50.6 49.2 M46 41 L46 45.4" fill="none" stroke="' + hairLine + '" stroke-width="1.05" stroke-linecap="round"/>';
+      s += '<path d="M44.2 39.8 Q46 40.9 47.8 39.8" fill="none" stroke="' + CT_INK + '" stroke-width="0.9" stroke-linecap="round"/>';
+      // Crown
+      s += '<path d="M31 13.5 L29 4.5 L37.5 9.5 L46 2 L54.5 9.5 L63 4.5 L61 13.5 Z" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.5" stroke-linejoin="round"/>';
+      s += '<rect x="31" y="12.7" width="30" height="5.6" rx="1.8" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.5"/>';
+      s += '<path d="M33 14.4 L59 14.4" stroke="' + CT_GOLD_L + '" stroke-width="1" opacity=".9"/>';
+      s += '<circle cx="29" cy="4.4" r="1.6" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="0.95"/>';
+      s += '<circle cx="46" cy="2" r="1.7" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="0.95"/>';
+      s += '<circle cx="63" cy="4.4" r="1.6" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="0.95"/>';
+      s += '<circle cx="36.2" cy="15.5" r="1.4" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.65"/>';
+      s += '<path d="M46 13.4 L48.2 15.5 L46 17.6 L43.8 15.5 Z" fill="' + t.A + '" stroke="' + CT_INK + '" stroke-width="0.7"/>';
+      s += '<circle cx="55.8" cy="15.5" r="1.4" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.65"/>';
+    } else if (rank === 'Q') {
+      const hairColor = '#eac368', hairLine = '#a97822';
+      const side = '<path d="M37 15 Q27 16 23 25 Q19 34 23 43 Q25 50 31 54 Q36 55 38 49 Q35 45 36 39 Q35 32 38 27 Z" fill="' + hairColor + '" stroke="' + CT_INK + '" stroke-width="1.5" stroke-linejoin="round"/>' +
+        '<path d="M28 27 Q24 34 28 42 M31.5 24 Q27 32 30.5 39 M31 46 Q32 50 34.5 51.5" fill="none" stroke="' + hairLine + '" stroke-width="1.05" stroke-linecap="round"/>';
+      s += side + '<g transform="translate(92 0) scale(-1 1)">' + side + '</g>';
+      s += ctFaceBase() + ctEyes() + ctNose();
+      // Lips
+      s += '<path d="M43.2 38.5 Q46 37.1 48.8 38.5 Q46 41.2 43.2 38.5 Z" fill="#c62828" stroke="' + CT_INK + '" stroke-width="0.8" stroke-linejoin="round"/>';
+      s += '<path d="M44.2 38.6 Q46 39.2 47.8 38.6" fill="none" stroke="' + CT_INK + '" stroke-width="0.65" stroke-linecap="round"/>';
+      // Earrings
+      s += '<circle cx="33.8" cy="36" r="1.55" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="0.8"/>';
+      s += '<circle cx="58.2" cy="36" r="1.55" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="0.8"/>';
+      // Tiara
+      s += '<path d="M32 14.5 L29.5 5.5 L37 10 L46 2.5 L55 10 L62.5 5.5 L60 14.5 Z" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.45" stroke-linejoin="round"/>';
+      s += '<rect x="31.5" y="13" width="29" height="5.2" rx="2" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.45"/>';
+      s += '<path d="M33.5 14.6 L58.5 14.6" stroke="' + CT_GOLD_L + '" stroke-width="1" opacity=".9"/>';
+      s += '<circle cx="29.5" cy="5.2" r="1.65" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="0.9"/>';
+      s += '<circle cx="46" cy="2.4" r="1.75" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="0.9"/>';
+      s += '<circle cx="62.5" cy="5.2" r="1.65" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="0.9"/>';
+      s += '<circle cx="38" cy="15.6" r="1.35" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.65"/>';
+      s += '<path d="M46 13.6 L48.3 15.6 L46 17.6 L43.7 15.6 Z" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="0.7"/>';
+      s += '<circle cx="54" cy="15.6" r="1.35" fill="' + CT_CREAM + '" stroke="' + CT_INK + '" stroke-width="0.65"/>';
+    } else {
+      const hairColor = '#d89c38', hairLine = '#885819';
+      const side = '<path d="M36.5 16 Q28 16 25 23 Q22 30 26 36 Q29 41.5 35 41 Q37.5 39 36.5 34 Z" fill="' + hairColor + '" stroke="' + CT_INK + '" stroke-width="1.45" stroke-linejoin="round"/>' +
+        '<path d="M29 24 Q26.5 29 29 33 M32 22 Q29.5 27 32 31" fill="none" stroke="' + hairLine + '" stroke-width="1.05" stroke-linecap="round"/>';
+      s += side + '<g transform="translate(92 0) scale(-1 1)">' + side + '</g>';
+      s += ctFaceBase() + ctEyes() + ctNose();
+      // Slight confident smile
+      s += '<path d="M43.5 38.7 Q46 40.5 48.5 38.7" fill="none" stroke="' + CT_INK + '" stroke-width="1.3" stroke-linecap="round"/>';
+      // Soft cap with gold band and feather
+      s += '<path d="M57 12 Q62 2.5 75 2 Q70 8 63 14 Z" fill="' + CT_WHITE + '" stroke="' + CT_INK + '" stroke-width="1.3" stroke-linejoin="round"/>';
+      s += '<path d="M59.5 11 Q66 5 72 4" fill="none" stroke="' + t.A + '" stroke-width="1.15" stroke-linecap="round"/>';
+      s += '<path d="M64 8.5 L66.5 9 M67.5 5.7 L69.5 6.5" stroke="' + CT_INK + '" stroke-width="0.75" stroke-linecap="round"/>';
+      s += '<path d="M32 16 Q29 10 36 6.5 Q46 3 57 6.5 Q65 10 62 16 Q46 12 32 16 Z" fill="' + t.A + '" stroke="' + CT_INK + '" stroke-width="1.5" stroke-linejoin="round"/>';
+      s += '<path d="M36 11 Q46 7 57 10.5" fill="none" stroke="' + CT_GOLD + '" stroke-width="1.8" stroke-linecap="round"/>';
+      s += '<path d="M31 15 Q46 10.2 63 15 L62 19 Q46 14.8 32 19 Z" fill="' + CT_GOLD + '" stroke="' + CT_INK + '" stroke-width="1.45" stroke-linejoin="round"/>';
+      s += '<circle cx="46" cy="16.4" r="2" fill="' + t.C + '" stroke="' + CT_INK + '" stroke-width="0.9"/>';
+    }
+    return s;
+  }
+
+  function ctHalf(rank, suit, t, uid) {
+    return ctTorsoPattern(rank, t, uid) + ctCenterPattern(rank, t, uid) +
+      ctProp(rank, suit, t) + ctSleeve(t, rank) + ctNeck() +
+      ctCollar(rank, suit, t) + ctHead(rank, suit, t) + ctBrooch(rank, suit, t);
+  }
+
+  function courtSvg(suit, rank) {
+    const t = CT_THEME[suit];
+    const uid = 'ct' + (++ctSeq);
+    const half = ctHalf(rank, suit, t, uid);
+    const idx = ctIndex(rank, suit, t);
+    // Suit sign in the top-left corner of the panel (and its twin, rotated, bottom-right).
+    // It sits inside the frame and above the hair so it never covers the face.
+    const pip = ctSuit(suit, 15, 20.5, 22, t.ink);
+    const defs =
+      '<defs>' +
+      '<clipPath id="' + uid + '-torso"><path d="' + CT_TORSO + '"/></clipPath>' +
+      '<clipPath id="' + uid + '-center"><path d="' + CT_CENTER + '"/></clipPath>' +
+      '<clipPath id="' + uid + '-top"><rect x="0" y="0" width="110" height="100"/></clipPath>' +
+      '<clipPath id="' + uid + '-bot"><rect x="0" y="100" width="110" height="100"/></clipPath>' +
+      // The figure is 10% smaller, scaled about the seam centre (55,100) so the mirror stays exact.
+      '<g id="' + uid + '-half" transform="translate(55 100) scale(0.9) translate(-55 -100)">' + half + '</g>' +
+      '</defs>';
+    // One half is authored; the lower half is the same artwork rotated 180 degrees
+    // about the centre of the panel, so the top and bottom are exact mirrors.
+    const use = '<use href="#' + uid + '-half" xlink:href="#' + uid + '-half"/>';
+    return '<svg class="court-svg" viewBox="0 0 160 224" width="160" height="224" ' +
+      'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true">' +
+      defs +
+      idx +
+      '<g transform="rotate(180 80 112)">' + idx + '</g>' +
+      '<rect x="32.5" y="24" width="100" height="181.8" rx="4" fill="#000" opacity=".16"/>' +
+      '<svg x="30" y="21.1" width="100" height="181.8" viewBox="0 0 110 200" overflow="hidden">' +
+      '<rect x="0" y="0" width="110" height="200" rx="3.4" fill="#fffdf8"/>' +
+      '<g clip-path="url(#' + uid + '-top)">' + use + '</g>' +
+      '<g clip-path="url(#' + uid + '-bot)"><g transform="rotate(180 55 100)">' + use + '</g></g>' +
+      pip +
+      '<g transform="rotate(180 55 100)">' + pip + '</g>' +
+      '<rect x="1.1" y="1.1" width="107.8" height="197.8" rx="3.4" fill="none" stroke="' + CT_INK + '" stroke-width="2.2"/>' +
+      '<rect x="4.2" y="4.2" width="101.6" height="191.6" rx="2" fill="none" stroke="' + CT_GOLD + '" stroke-width="0.9" opacity=".9"/>' +
+      '</svg>' +
+      '</svg>';
+  }
+
+  // ---- Pip-card faces (A to 10) ----
+  // Drawn like a real card: the top half is authored once and the bottom half
+  // is the same art turned 180 degrees about the card centre (80, 112).
+  const FACE_INK_DARK = '#171717';
+  const FACE_INK_RED = '#d81b0c';
+  const FACE_PIP_SIZE = 34;
+  // half = pips in the top half (also drawn rotated in the bottom half)
+  // axis = pips on the horizontal centre line (drawn once)
+  const FACE_PIPS = {
+    'A':  {half: [], axis: [[80, 112]]},
+    '2':  {half: [[80, 36]], axis: []},
+    '3':  {half: [[80, 36]], axis: [[80, 112]]},
+    '4':  {half: [[47, 36], [113, 36]], axis: []},
+    '5':  {half: [[47, 36], [113, 36]], axis: [[80, 112]]},
+    '6':  {half: [[47, 36], [113, 36]], axis: [[47, 112], [113, 112]]},
+    '7':  {half: [[47, 36], [113, 36], [80, 86]], axis: []},
+    '8':  {half: [[47, 36], [113, 36], [47, 86], [113, 86]], axis: []},
+    '9':  {half: [[47, 36], [113, 36], [47, 86], [113, 86]], axis: [[80, 112]]},
+    '10': {half: [[47, 36], [113, 36], [47, 86], [113, 86], [80, 60]], axis: []}
+  };
+
+  function pipFaceSvg(suit, rank) {
+    const ink = (suit === '♥' || suit === '♦') ? FACE_INK_RED : FACE_INK_DARK;
+    if (rank === 'A') return aceFaceSvg(suit, ink, ctIndex(rank, suit, {ink}));
+    const lay = FACE_PIPS[rank];
+    const pips = list => list.map(p => ctSuit(suit, p[0], p[1], FACE_PIP_SIZE, ink)).join('');
+    const half = pips(lay.half);
+    const idx = ctIndex(rank, suit, {ink});
+    return '<svg class="face-svg" viewBox="0 0 160 224" width="160" height="224" ' +
+      'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      idx +
+      '<g transform="rotate(180 80 112)">' + idx + '</g>' +
+      half +
+      '<g transform="rotate(180 80 112)">' + half + '</g>' +
+      pips(lay.axis) +
+      '</svg>';
+  }
+
+  // Ace pip: one large suit sign in the middle of the card. The ace of spades
+  // is drawn with ornate white filigree inside the black spade.
+  const ACE_PIP_SIZE = 112;
+  function aceFaceSvg(suit, ink, idx) {
+    const art = suit === '♠'
+      ? ctOrnateSpade(80, 112, ACE_PIP_SIZE, ink)
+      : ctSuit(suit, 80, 112, ACE_PIP_SIZE, ink);
+    return '<svg class="face-svg" viewBox="0 0 160 224" width="160" height="224" ' +
+      'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      idx + art + '<g transform="rotate(180 80 112)">' + idx + '</g>' +
+      '</svg>';
+  }
+
+  // Ornate ace of spades: the classic spade shape with a beaded border, an
+  // inset line and a symmetric feathered palmette with scrolls, drawn in local
+  // 100 x 100 units.
+  function ctOrnateSpade(cx, cy, size, ink) {
+    const k = (size / 100).toFixed(4);
+    const C = '#fffdf7';
+    const D = CT_SUIT_D['♠'];
+    let s = '<g transform="translate(' + cx + ' ' + cy + ') scale(' + k + ') translate(-50 -50)">';
+    s += '<path d="' + D + '" fill="' + ink + '"/>';
+    // Row of beads near the edge, then a thin contour line just inside it.
+    s += '<path d="' + D + '" fill="none" stroke="' + C + '" stroke-width="2.4" stroke-linecap="round" ' +
+      'stroke-dasharray="0.1 3.6" transform="translate(50 50) scale(.935) translate(-50 -50)"/>';
+    s += '<path d="' + D + '" fill="none" stroke="' + C + '" stroke-width="1.7" ' +
+      'transform="translate(50 50) scale(.83) translate(-50 -50)"/>';
+    // Right half of the filigree (left half is its mirror image).
+    const half =
+      // spiral in the upper shoulder
+      '<path d="M 57 35 C 65 36 71 43 69 50 C 67.5 55 61 55 60.6 49.6 C 60.3 45 65 44 66.5 47.5" ' +
+        'fill="none" stroke="' + C + '" stroke-width="2.4" stroke-linecap="round"/>' +
+      // fan of three separate fronds, with dark gaps between them
+      '<path d="M 54 66 C 55.4 58 59.4 51.6 65 46.6 C 64.6 54 61.4 61 57 67.4 Z" fill="' + C + '"/>' +
+      '<path d="M 57.4 66.4 C 62 62 68 58.6 75 57.4 C 71 63.6 64.4 67.8 58 69.6 Z" fill="' + C + '"/>' +
+      '<path d="M 58.6 68.8 C 64.4 67.8 70.4 67.2 76.6 67.8 C 71.6 71.6 64.8 72.6 59 71.2 Z" fill="' + C + '"/>' +
+      // small leaf in the shoulder above the fronds
+      '<path d="M 72 51.6 C 75.6 47.6 75.4 42.6 72.6 39 C 70.2 43 70 47.8 72 51.6 Z" fill="' + C + '"/>' +
+      // lower scroll under the fronds
+      '<path d="M 58 75.4 C 62.6 77.8 66.8 76.2 68.6 73 C 70 70.2 67.8 68 65.6 69.2 C 64.2 70 64.8 72 66.6 71.6" ' +
+        'fill="none" stroke="' + C + '" stroke-width="2.4" stroke-linecap="round"/>' +
+      // dots
+      '<circle cx="56" cy="41.6" r="1.9" fill="' + C + '"/>' +
+      '<circle cx="66" cy="40" r="1.5" fill="' + C + '"/>';
+    s += half + '<g transform="translate(100 0) scale(-1 1)">' + half + '</g>';
+    // Centre line, drawn once because it is symmetric.
+    // fleur-de-lis tip at the top of the spade
+    s += '<path d="M 50 15 C 53.6 21 54.8 28 52.4 34 C 51.6 36 50 37.4 50 37.4 C 50 37.4 48.4 36 47.6 34 C 45.2 28 46.4 21 50 15 Z" fill="' + C + '"/>' +
+      '<circle cx="45.4" cy="30.4" r="1.6" fill="' + C + '"/><circle cx="54.6" cy="30.4" r="1.6" fill="' + C + '"/>' +
+      // lotus bud: white outer petal, dark inner petal, white core
+      '<path d="M 50 43 C 56 50 57 61 50 72 C 43 61 44 50 50 43 Z" fill="' + C + '"/>' +
+      '<path d="M 50 48.4 C 53 54.4 53.2 61.8 50 67.8 C 46.8 61.8 47 54.4 50 48.4 Z" fill="' + ink + '"/>' +
+      '<path d="M 50 52.4 C 51.6 56 51.6 60.4 50 63.8 C 48.4 60.4 48.4 56 50 52.4 Z" fill="' + C + '"/>' +
+      // small diamond in the stem
+      '<path d="M 50 82 L 52.4 85 L 50 88 L 47.6 85 Z" fill="' + C + '"/>';
+    s += '</g>';
+    return s;
+  }
+
+  // ---- Card back ----
+  // Red field, white scroll frame and a round medallion, like a classic deck.
+  let backSvgCache = null;
+  function backSvg() {
+    if (backSvgCache) return backSvgCache;
+    const W = '#fff8f0', RED = '#c8202f', cx = 40, cy = 56;
+    const petal = (r1, r2, w, fill, rot) =>
+      '<path d="M 0 ' + (-r2) + ' C ' + w + ' ' + (-r2 + 2.6) + ' ' + w + ' ' + (-r1 - 2.2) + ' 0 ' + (-r1) +
+      ' C ' + (-w) + ' ' + (-r1 - 2.2) + ' ' + (-w) + ' ' + (-r2 + 2.6) + ' 0 ' + (-r2) + ' Z" fill="' + fill +
+      '" transform="translate(' + cx + ' ' + cy + ') rotate(' + rot + ')"/>';
+    let s = '<svg class="face-svg" viewBox="0 0 80 112" width="80" height="112" ' +
+      'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">';
+    s += '<rect x="0" y="0" width="80" height="112" fill="#fff"/>';
+    s += '<rect x="1.4" y="1.4" width="77.2" height="109.2" rx="4" fill="' + RED + '"/>';
+    // Frame: a white line, a beaded band and a thin inner line.
+    s += '<rect x="3.1" y="3.1" width="73.8" height="105.8" rx="2.8" fill="none" stroke="' + W + '" stroke-width="1.1"/>';
+    s += '<rect x="4.4" y="4.4" width="71.2" height="103.2" rx="2.2" fill="none" stroke="' + W +
+      '" stroke-width="1" stroke-linecap="round" stroke-dasharray="0.1 2.35"/>';
+    s += '<rect x="5.7" y="5.7" width="68.6" height="100.6" rx="1.8" fill="none" stroke="' + W + '" stroke-width="0.6"/>';
+    // Corner flowers: a dot with four petals pointing along the diagonals.
+    const corner = (x, y, rot) => {
+      let c = '<g transform="translate(' + x + ' ' + y + ') rotate(' + rot + ')">';
+      c += '<circle r="1.7" fill="' + W + '"/>';
+      for (const a of [0, 90, 180, 270]) {
+        c += '<path d="M 0 -2.4 C 2.2 -3.6 3 -6.2 0 -7.8 C -3 -6.2 -2.2 -3.6 0 -2.4 Z" fill="' + W +
+          '" transform="rotate(' + a + ')"/>';
+      }
+      return c + '</g>';
+    };
+    s += corner(10.6, 10.8, 45) + corner(69.4, 10.8, 135) + corner(69.4, 101.2, 225) + corner(10.6, 101.2, 315);
+    // Top and bottom centre flourishes: a diamond with two curls.
+    const flourish = (y, flip) => {
+      const t = 'translate(0 ' + y + ')' + (flip ? ' scale(1 -1)' : '');
+      return '<g transform="' + t + '">' +
+        '<path d="M 40 1.4 L 43 5 L 40 8.6 L 37 5 Z" fill="' + W + '"/>' +
+        '<path d="M 35.4 6.6 C 32 3.6 27.6 4.4 27.2 7.6 C 27 10 30.4 10.4 31 8.2" fill="none" stroke="' + W +
+          '" stroke-width="1.5" stroke-linecap="round"/>' +
+        '<path d="M 44.6 6.6 C 48 3.6 52.4 4.4 52.8 7.6 C 53 10 49.6 10.4 49 8.2" fill="none" stroke="' + W +
+          '" stroke-width="1.5" stroke-linecap="round"/>' +
+        '<circle cx="35" cy="12.4" r="1.3" fill="' + W + '"/><circle cx="45" cy="12.4" r="1.3" fill="' + W + '"/>' +
+        '</g>';
+    };
+    s += flourish(11.6, false) + flourish(100.4, true);
+    // Left and right side flourishes: three dots and a small leaf.
+    const side = (x, rot) => '<g transform="translate(' + x + ' ' + cy + ') rotate(' + rot + ')">' +
+      '<circle cx="0" cy="-6.4" r="1.4" fill="' + W + '"/><circle cx="0" cy="-11" r="1" fill="' + W + '"/>' +
+      '<circle cx="0" cy="6.4" r="1.4" fill="' + W + '"/><circle cx="0" cy="11" r="1" fill="' + W + '"/>' +
+      '<path d="M 0 -3.6 C 2.8 -1.4 2.8 1.4 0 3.6 C -2.8 1.4 -2.8 -1.4 0 -3.6 Z" fill="' + W + '"/></g>';
+    s += side(10.4, 0) + side(69.6, 180);
+    // Medallion rings and beads.
+    s += '<g fill="none" stroke="' + W + '">' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="26.6" stroke-width="1.1"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="25" stroke-width="0.5"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="23.4" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="0.1 2.1"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="20.8" stroke-width="0.6"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="11.4" stroke-width="1"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="9.9" stroke-width="0.5"/>' +
+      '</g>';
+    // Scroll ring: eight white petals with a dot between each pair.
+    for (let i = 0; i < 8; i++) {
+      s += petal(12.2, 20.4, 3.3, W, i * 45);
+      const a = (i * 45 + 22.5) * Math.PI / 180;
+      s += '<circle cx="' + (cx + 16.2 * Math.sin(a)).toFixed(2) + '" cy="' + (cy - 16.2 * Math.cos(a)).toFixed(2) +
+        '" r="1.15" fill="' + W + '"/>';
+    }
+    // Centre rosette.
+    for (const a of [45, 135, 225, 315]) s += petal(1.6, 9.4, 2.5, W, a);
+    s += '<circle cx="' + cx + '" cy="' + cy + '" r="4.6" fill="' + W + '"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="2.3" fill="' + RED + '"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="1" fill="' + W + '"/>';
+    s += '</svg>';
+    backSvgCache = s;
+    return s;
+  }
+
+  // One face for any card: pip cards A to 10, court cards J, Q and K.
+  function faceSvg(suit, rankLabel) {
+    return (rankLabel === 'J' || rankLabel === 'Q' || rankLabel === 'K')
+      ? courtSvg(suit, rankLabel) : pipFaceSvg(suit, rankLabel);
+  }
+
+  // Rasterized copies of the same artwork for the canvas win animation. They are
+  // preloaded once so the first bounced card is already crisp and complete.
+  const faceImgCache = Object.create(null);
+  function faceImage(suit, rankLabel) {
+    const key = suit + rankLabel;
+    let entry = faceImgCache[key];
+    if (!entry) {
+      const img = new Image();
+      entry = {img, ready: false};
+      img.onload = () => { entry.ready = true; };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(faceSvg(suit, rankLabel));
+      faceImgCache[key] = entry;
+    }
+    return entry;
+  }
+  for (const faceSuit of SUITS) {
+    for (const faceRank of RANKS) faceImage(faceSuit, faceRank);
+  }
+
+  // ---- Classic bouncing-card win animation ----
+  function rr(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+
+  function drawFxCard(g, card, cx, cy, scale, shadow) {
+    g.save();
+    g.translate(cx, cy);
+    if (scale !== 1) g.scale(scale, scale);
+    const x = -FX_W / 2, y = -FX_H / 2;
+    if (shadow) {
+      rr(g, x + 2, y + 3, FX_W, FX_H, 6);
+      g.fillStyle = 'rgba(0,0,0,.3)';
+      g.fill();
+    }
+    rr(g, x, y, FX_W, FX_H, 6);
+    g.fillStyle = '#fff';
+    g.fill();
+    rr(g, x + .5, y + .5, FX_W - 1, FX_H - 1, 5.5);
+    g.strokeStyle = '#8a8a8a';
+    g.lineWidth = 1;
+    g.stroke();
+
+    // Every card uses its full face; the text fallback below only appears for
+    // the instant before the preloaded artwork is decoded.
+    const art = faceImage(card.suit, RANKS[card.rank - 1]);
+    if (art.ready && art.img.naturalWidth) {
+      g.drawImage(art.img, x, y, FX_W, FX_H);
+      g.restore();
+      return;
+    }
+
+    g.fillStyle = isRed(card) ? '#d32f2f' : '#111';
+    g.textAlign = 'left';
+    g.textBaseline = 'top';
+    g.font = 'bold 15px "Segoe UI", Arial, sans-serif';
+    g.fillText(RANKS[card.rank - 1], -30, -46);
+    g.font = 'bold 13px "Segoe UI Symbol", "Segoe UI", Arial, sans-serif';
+    g.fillText(card.suit, -30, -29);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '36px "Segoe UI Symbol", "Segoe UI", Arial, sans-serif';
+    g.fillText(card.suit, 0, 8);
+    g.restore();
+  }
+
+  // Pop-out scale: 0 -> a little overshoot -> 1.
+  function popScale(age) {
+    const k = Math.min(age / 0.26, 1);
+    const c1 = 1.70158, c3 = c1 + 1;
+    return Math.max(0.001, 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2));
+  }
+
+  function stopWinAnimation() {
+    if (winAnim) {
+      cancelAnimationFrame(winAnim.raf);
+      winAnim = null;
+    }
+    $winFx.style.display = 'none';
+    const g = $winFx.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if ($winFx.width && $winFx.height) g.clearRect(0, 0, $winFx.width, $winFx.height);
+  }
+
+  function finishWinAnimation() {
+    if (winAnim) winAnim.finish();
+  }
+
+  function startWinAnimation() {
+    stopWinAnimation();
+    const w = window.innerWidth, h = window.innerHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = $winFx;
+    const ctx = canvas.getContext('2d');
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.style.display = 'block';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const trail = document.createElement('canvas');
+    trail.width = canvas.width;
+    trail.height = canvas.height;
+    const tctx = trail.getContext('2d');
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const queue = [];
+    if (foundations.every(f => f.length === 13)) {
+      const fEls = document.querySelectorAll('.pile[data-kind="foundation"]');
+      const centers = [];
+      for (let fi = 0; fi < 4; fi++) {
+        const r = fEls[fi].getBoundingClientRect();
+        centers.push({x: r.left + r.width / 2, y: r.top + r.height / 2});
+      }
+      for (let k = 0; k < 13; k++) {
+        for (let fi = 0; fi < 4; fi++) {
+          queue.push({
+            at: k * 0.17 + fi * 0.035,
+            card: foundations[fi][12 - k],
+            x: centers[fi].x,
+            y: centers[fi].y
+          });
+        }
+      }
+    } else {
+      const winCols = findTableauWinCols();
+      const centers = winCols.map(ti => {
+        const r = $tab.querySelector('.pile[data-kind="tableau"][data-index="' + ti + '"]').getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+      });
+      for (let k = 0; k < 13; k++) {
+        for (let ci = 0; ci < winCols.length; ci++) {
+          const col = tableau[winCols[ci]];
+          queue.push({
+            at: k * 0.17 + ci * 0.035,
+            card: col[col.length - 1 - k],
+            x: centers[ci].x,
+            y: centers[ci].y
+          });
+        }
+      }
+    }
+    if (!queue.length) { $win.style.display = 'flex'; return; }
+    queue.sort((a, b) => a.at - b.at);
+    launchWinCards({canvas, ctx, trail, tctx, w, h, dpr, queue});
+  }
+
+  function launchWinCards({canvas, ctx, trail, tctx, w, h, dpr, queue}) {
+    const MAX_FLOOR_BOUNCES = 2;
+    const HALF_W = FX_W / 2, HALF_H = FX_H / 2;
+    const GRAVITY = 1150;
+    const cards = [];
+    let spawnIdx = 0;
+    let elapsed = 0;
+    let last = performance.now();
+    const lastSpawnAt = queue[queue.length - 1].at;
+
+    const anim = {
+      raf: 0,
+      finish() {
+        if (winAnim !== anim) return;
+        winAnim = null;
+        cancelAnimationFrame(anim.raf);
+        canvas.style.display = 'none';
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        $win.style.display = 'flex';
+      }
+    };
+    winAnim = anim;
+
+    function spawn(q) {
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      cards.push({
+        card: q.card,
+        x: q.x, y: q.y,
+        vx: dir * (190 + Math.random() * 220),
+        vy: -(140 + Math.random() * 300),
+        age: 0,
+        floorBounces: 0
+      });
+    }
+
+    function frame(now) {
+      if (winAnim !== anim) return;
+      let dt = (now - last) / 1000;
+      last = now;
+      if (dt > 0.05) dt = 0.05;
+      elapsed += dt;
+
+      while (spawnIdx < queue.length && queue[spawnIdx].at <= elapsed) {
+        spawn(queue[spawnIdx++]);
+      }
+
+      const floorY = h - HALF_H - 10;
+      for (let i = cards.length - 1; i >= 0; i--) {
+        const c = cards[i];
+        c.age += dt;
+        c.vy += GRAVITY * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        if (c.x < HALF_W) { c.x = HALF_W; c.vx = Math.abs(c.vx) * 0.97; }
+        else if (c.x > w - HALF_W) { c.x = w - HALF_W; c.vx = -Math.abs(c.vx) * 0.97; }
+        if (c.y < HALF_H) { c.y = HALF_H; if (c.vy < 0) c.vy = Math.abs(c.vy) * 0.9; }
+        if (c.y > floorY && c.vy > 0 && c.floorBounces < MAX_FLOOR_BOUNCES) {
+          c.y = floorY;
+          c.vy = -c.vy * 0.8;
+          c.vx *= 0.99;
+          c.floorBounces++;
+        }
+        if (c.y - HALF_H > h + 20) cards.splice(i, 1);
+      }
+
+      // Fade the previous frames' cards on the trail layer, then stamp this frame's.
+      tctx.save();
+      tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      tctx.globalCompositeOperation = 'destination-out';
+      tctx.fillStyle = 'rgba(0,0,0,' + Math.min(1, dt * 1.9) + ')';
+      tctx.fillRect(0, 0, w, h);
+      tctx.restore();
+      for (const c of cards) drawFxCard(tctx, c.card, c.x, c.y, popScale(c.age), false);
+
+      // Main canvas: dim the board, lay down the trails, draw crisp cards on top.
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(10, 34, 14, 0.62)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(trail, 0, 0, w, h);
+      for (const c of cards) drawFxCard(ctx, c.card, c.x, c.y, popScale(c.age), true);
+
+      ctx.fillStyle = 'rgba(255,255,255,.8)';
+      ctx.font = '14px "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Click anywhere to skip', w / 2, h - 18);
+
+      if (spawnIdx >= queue.length && cards.length === 0) { anim.finish(); return; }
+      if (elapsed > lastSpawnAt + 11) { anim.finish(); return; }
+      anim.raf = requestAnimationFrame(frame);
+    }
+
+    anim.raf = requestAnimationFrame(frame);
+  }
+
+  // ---- Drag & drop ----
+  function pileAtPoint(x, y) {
+    const el = document.elementFromPoint(x, y);
+    const pile = el && el.closest('.pile');
+    if (!pile || pile.dataset.kind === 'stock') return null;
+    return {kind: pile.dataset.kind, index: +(pile.dataset.index || 0)};
+  }
+
+  document.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    const th = drag.touch ? 100 : 36; // a tap may wobble a little on touch
+    if (!drag.active && dx * dx + dy * dy > th) {
+      drag.active = true;
+      drag.els.forEach(el => { el.classList.add('dragging'); el.style.zIndex = 1000; el.style.boxShadow = ''; });
+    }
+    if (drag.active) {
+      // the dragged cards follow the pointer, lifted on touch
+      drag.els.forEach(el => { el.style.transform = 'translate(' + dx + 'px,' + (dy - drag.lift) + 'px)'; });
+      const p = dragPoint(e);
+      const t = pileAtPoint(p.x, p.y);
+      const ok = t && canPlace(drag.cards, t);
+      document.querySelectorAll('.pile.hover').forEach(p => p.classList.remove('hover'));
+      if (ok) {
+        const pileEl = document.querySelector('.pile[data-kind="' + t.kind + '"][data-index="' + t.index + '"]');
+        if (pileEl) pileEl.classList.add('hover');
+      }
+    }
+  });
+
+  document.addEventListener('pointerup', e => {
+    if (!drag) return;
+    const d = drag;
+    if (!d.active) {
+      drag = null;
+      d.els.forEach(el => el.classList.remove('dragging'));
+      return; // it was a click; the click handler deals with it
+    }
+    const p = dragPoint(e);
+    drag = null;
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+    const target = pileAtPoint(p.x, p.y);
+    document.querySelectorAll('.pile.hover').forEach(p => p.classList.remove('hover'));
+    if (target && canPlace(d.cards, target)) doMove(d.cards, d.src, d.srcPile, target);
+    else render(); // snap back: rebuilding the board restores every card in place
+  });
+
+  function startDrag(e, src, srcPile, cards, els) {
+    if (autoCompleting) return;
+    e.preventDefault();
+    drag = {src, srcPile, cards, els, x0: e.clientX, y0: e.clientY, active: false,
+            touch: e.pointerType === 'touch', lift: 0, baseX: 0, baseY: 0};
+    if (drag.touch) {
+      // Touch: lift the cards above the finger so the target pile stays visible.
+      // FX_H is the card height.
+      drag.lift = FX_H * 0.95;
+      const r = els[0].getBoundingClientRect();
+      drag.baseX = r.left;
+      drag.baseY = r.top;
+    }
+  }
+
+  // The point used to find the drop pile. Mouse: the cursor. Touch: the centre
+  // of the lifted card's bottom edge, which sits above the finger.
+  function dragPoint(e) {
+    const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (!drag.touch) return {x: e.clientX, y: e.clientY};
+    return {x: drag.baseX + dx + CW / 2, y: drag.baseY + dy - drag.lift + FX_H};
+  }
+
+  // A pile of n cards in one spot casts one shadow. Each extra card makes it
+  // a little heavier and wider, with diminishing returns, so a big deck reads
+  // as thicker than a small pile without turning into a dark blob.
+  function stackShadow(n) {
+    const extra = Math.max(0, n - 1);
+    const t = extra / (extra + 8);           // one card: 0, 13 cards: .60, 24 cards: .74
+    const a1 = (0.38 + 0.46 * t).toFixed(2); // tight contact shadow
+    const a2 = (0.24 + 0.44 * t).toFixed(2); // soft wide shadow
+    const y = (4 + 2 * t).toFixed(1);
+    const blur = (9 + 6 * t).toFixed(1);
+    return '0 1px 2px rgba(0,0,0,' + a1 + '), 0 ' + y + 'px ' + blur + 'px rgba(0,0,0,' + a2 + ')';
+  }
+
+  function cardEl(card, offset) {
+    const el = document.createElement('div');
+    el.className = 'card' + (card.faceUp ? '' : ' facedown') + (isRed(card) ? ' red' : '');
+    el.style.top = offset + 'px';
+    if (card.faceUp) el.classList.add('face');
+    // Every card gets its full artwork: the real face when face up, the card back when face down.
+    el.innerHTML = '<div class="court">' +
+      (card.faceUp ? faceSvg(card.suit, RANKS[card.rank - 1]) : backSvg()) + '</div>';
+    return el;
+  }
+
+  function render() {
+    $top.innerHTML = '';
+    $tab.innerHTML = '';
+
+    // Stock
+    const stockPile = document.createElement('div');
+    stockPile.className = 'pile';
+    stockPile.dataset.kind = 'stock';
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    stockPile.appendChild(slot);
+    stockPile.onclick = () => {
+      if (suppressClick || autoCompleting) return;
+      draw();
+    };
+    stock.forEach((c, i) => {
+      const el = cardEl({suit: '♠', rank: 1, faceUp: false}, 0);
+      // Only the top card of the deck casts a shadow; its weight follows the deck size.
+      if (i < stock.length - 1) el.classList.add('no-shadow');
+      else el.style.boxShadow = stackShadow(stock.length);
+      el.style.zIndex = i;
+      stockPile.appendChild(el);
+    });
+    const stockLabel = document.createElement('div');
+    stockLabel.style.cssText = 'position:absolute;bottom:' + (-0.25 * CW) + 'px;width:100%;text-align:center;font-size:' + (0.15 * CW) + 'px;opacity:.7';
+    stockLabel.textContent = stock.length ? stock.length + ' left' : (waste.length ? 'recycle' : '');
+    stockPile.appendChild(stockLabel);
+    $top.appendChild(stockPile);
+
+    // Waste: fan out the last three cards drawn so they can all be previewed.
+    const wastePile = document.createElement('div');
+    wastePile.className = 'pile waste';
+    wastePile.dataset.kind = 'waste';
+    const wslot = document.createElement('div');
+    wslot.className = 'slot';
+    wastePile.appendChild(wslot);
+    wastePile.onclick = () => {
+      if (!waste.length) return;
+      tryClickMove('waste', null, [waste[waste.length - 1]]);
+    };
+    const wasteShown = waste.slice(-3);
+    wasteShown.forEach((card, i) => {
+      const isTop = i === wasteShown.length - 1;
+      const el = cardEl(card, 0);
+      el.style.left = (i * 0.275 * CW) + 'px';
+      el.style.zIndex = 10 + i;
+      if (isTop) {
+        el.onpointerdown = e => {
+          if (e.button !== 0) return;
+          startDrag(e, 'waste', null, [card], [el]);
+        };
+      } else {
+        el.style.pointerEvents = 'none'; // preview cards are not draggable
+      }
+      wastePile.appendChild(el);
+    });
+    $top.appendChild(wastePile);
+
+    // Foundations
+    foundations.forEach((f, fi) => {
+      const pile = document.createElement('div');
+      pile.className = 'pile';
+      pile.dataset.kind = 'foundation';
+      pile.dataset.index = fi;
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      pile.appendChild(slot);
+      const hint = document.createElement('div');
+      hint.style.cssText = 'position:absolute;top:' + (0.5 * CW) + 'px;width:100%;text-align:center;font-size:' + (0.325 * CW) + 'px;opacity:.25';
+      hint.textContent = SUITS[fi];
+      pile.appendChild(hint);
+      f.forEach((c, ci) => {
+        const el = cardEl(c, 0);
+        // Same idea as the deck: one shadow for the whole pile, sized by its height.
+        if (ci < f.length - 1) el.classList.add('no-shadow');
+        else el.style.boxShadow = stackShadow(f.length);
+        if (ci === f.length - 1) {
+          el.onclick = () => tryClickMove('foundation', fi, [c]);
+          el.onpointerdown = e => {
+            if (e.button !== 0) return;
+            startDrag(e, 'foundation', fi, [c], [el]);
+          };
+        }
+        pile.appendChild(el);
+      });
+      $top.appendChild(pile);
+    });
+
+    // Tableau. If the longest column would run off the bottom of the screen,
+    // every column overlaps a little more so each card stays visible and reachable.
+    let fanUp = 0.275, fanDown = 0.15;
+    let tallestY = 0; // total fan offset of the tallest column, in card widths
+    for (const col of tableau) {
+      let y = 0;
+      for (let ci = 0; ci < col.length; ci++) y += col[ci].faceUp ? 0.275 : 0.15;
+      if (y > tallestY) tallestY = y;
+    }
+    if (tallestY > 0) {
+      const sp = getComputedStyle(document.getElementById('safeProbe'));
+      const sab = parseFloat(sp.paddingBottom) || 0;
+      const barBottom = compactLandscape ? 0 : document.getElementById('bar').getBoundingClientRect().bottom;
+      // Room for a column's bottom card: screen - bar - bottom pad - gap - top row - the card itself.
+      const room = window.innerHeight - barBottom - (0.3 * CW + sab) - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+      const need = tallestY * CW;
+      if (need > room) {
+        const k = Math.max(0, room) / need;
+        fanUp *= k;
+        fanDown *= k;
+      }
+    }
+    tableau.forEach((col, ti) => {
+      const pile = document.createElement('div');
+      pile.className = 'pile';
+      pile.dataset.kind = 'tableau';
+      pile.dataset.index = ti;
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      pile.appendChild(slot);
+      const els = [];
+      let y = 0;
+      col.forEach((c, ci) => {
+        const el = cardEl(c, y);
+        el.style.zIndex = ci + 1;
+        els.push(el);
+        if (c.faceUp) {
+          el.onclick = () => {
+            const run = col.slice(ci);
+            if (isRun(run)) tryClickMove('tableau', ti, run);
+          };
+          el.onpointerdown = e => {
+            if (e.button !== 0) return;
+            const run = col.slice(ci);
+            if (isRun(run)) startDrag(e, 'tableau', ti, run, els.slice(ci));
+          };
+        }
+        pile.appendChild(el);
+        y += (c.faceUp ? fanUp : fanDown) * CW;
+      });
+      pile.style.minHeight = (y + 1.45 * CW) + 'px';
+      $tab.appendChild(pile);
+    });
+
+    updateUndoButton();
+    updateAutoCompleteButton();
+  }
+
+  $winFx.addEventListener('click', finishWinAnimation);
+
+  // iOS Safari: block pinch zoom and its gesture events.
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(ev, e => e.preventDefault());
+  }
+
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      undo();
+    }
+  });
+
+  window.newGame = newGame;
+  window.undo = undo;
+  window.autoComplete = autoComplete;
+  window.toggleMute = toggleMute;
+  updateMuteButton();
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { drag = null; layout(); render(); }, 80);
+  });
+
+  // Background / close: pause the clock and save. Return: resume the clock.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { pauseClock(); saveGame(); }
+    else if (!gameWon) startClock();
+  });
+  window.addEventListener('pagehide', () => { pauseClock(); saveGame(); });
+  window.addEventListener('pageshow', () => { if (!document.hidden && !gameWon) startClock(); });
+
+  // Offline use: on a web server the service worker caches the page and icons
+  // on the first load. On a local file (file://) nothing is needed or done.
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+
+  layout();
+  if (!loadGame()) newGame(false); // no shuffle sound on initial page load (browsers block audio before a gesture)
+
+})();
+</script>
+</body>
+</html>
