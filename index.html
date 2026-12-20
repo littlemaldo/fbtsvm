@@ -126,7 +126,7 @@
     #bar .short { display: inline; }
     #bar button { width: 100%; }
     #bar #status, #bar #movesLabel { text-align: center; }
-    #game { margin: auto; padding-right: var(--sar); }
+    body > #game { margin: auto; padding-top: 12px; padding-right: var(--sar); padding-bottom: calc(12px + var(--sab)); }
   }
   #game { display: flex; flex-direction: column; gap: calc(var(--cw) * .25); padding-bottom: calc(var(--cw) * .3 + var(--sab)); touch-action: none; }
   .row { display: flex; gap: calc(var(--cw) * .15); }
@@ -251,14 +251,16 @@
     #bar {
       position: static;
       order: 2;
+      margin-top: auto; /* keep the bar at the bottom of the screen */
       flex-wrap: wrap;
       row-gap: 4px;
       background-color: transparent;
       padding-top: 4px;
       padding-bottom: max(10px, var(--sab));
     }
-    #bar #barInfo { display: flex; justify-content: center; gap: 14px; order: -1; flex-basis: 100%; font-size: .92em; }
-    #game { margin-top: auto; margin-bottom: auto; padding-bottom: 0; }
+    #bar #barInfo { display: flex; justify-content: center; gap: 14px; order: -1; flex-basis: 100%; font-size: .92em; min-height: 1.3em; }
+    /* The top offset is set by layout() so the board starts at a fixed height. */
+    #game { margin-bottom: 0; padding-bottom: 0; }
     .row { gap: calc(var(--cw) * .04); }
     .pile { width: var(--cw); }
     .pile.waste { width: calc(var(--cw) * 1.6); }
@@ -361,7 +363,7 @@
     if (compactLandscape) {
       // Sideways phone: the bar is a left-hand column, so the board can use the full height.
       byW = (window.innerWidth - barRect.width - sar - 2 * PAD) / 8.25; // 7 piles + 6 gaps
-      byH = (window.innerHeight - sab - 12) / 4.35; // top row, gap, starting column, bottom pad
+      byH = (window.innerHeight - sab - 36) / 4.35; // 12 px top and bottom pad + 12 px spare, top row, gap, starting column
       maxCw = 84;
     } else if (PORT_MQ.matches) {
       // Upright phone: pile width 1 card, gap .04 card, 2 px side margin (see the CSS media query).
@@ -375,6 +377,16 @@
     document.documentElement.style.setProperty('--cw', CW + 'px');
     FX_W = CW;
     FX_H = CW * 1.4;
+    // Upright phone: fix the board's top offset for a new deal (top row, gap and
+    // a 7-card column). Longer columns then grow downward, so the slots never move.
+    const gameEl = document.getElementById('game');
+    if (PORT_MQ.matches) {
+      const free = window.innerHeight - sat - barRect.height;
+      const top = sat + Math.max(8, Math.round((free - 4.325 * CW) / 2));
+      gameEl.style.marginTop = top + 'px';
+    } else {
+      gameEl.style.marginTop = '';
+    }
   }
 
   let stock = [], waste = [], foundations = [[],[],[],[]], tableau = [];
@@ -2159,10 +2171,21 @@
     }
     if (tallestY > 0) {
       const sab = insets.sab;
-      const barH = compactLandscape ? 0 : document.getElementById('bar').getBoundingClientRect().height;
-      const bottomPad = PORT_MQ.matches ? 0 : (0.3 * CW + sab);
-      // Room for a column's bottom card: screen - top inset - bar - bottom pad - gap - top row - the card itself.
-      const room = window.innerHeight - insets.sat - barH - bottomPad - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+      let room;
+      if (compactLandscape) {
+        // Landscape phone: the board is centered, so keep room for the 12 px top
+        // and bottom pads plus an 8 px margin on each side.
+        room = window.innerHeight - sab - 24 - 16 - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+      } else if (PORT_MQ.matches) {
+        // Upright phone: a column may grow down to 8 px above the bottom bar.
+        const barTop = window.innerHeight - document.getElementById('bar').getBoundingClientRect().height;
+        const gameTop = document.getElementById('game').getBoundingClientRect().top;
+        room = barTop - 8 - gameTop - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+      } else {
+        // Desktop: bar at the top, board under it.
+        const barH = document.getElementById('bar').getBoundingClientRect().height;
+        room = window.innerHeight - insets.sat - barH - (0.3 * CW + sab) - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+      }
       const need = tallestY * CW;
       if (need > room) {
         const k = Math.max(0, room) / need;
