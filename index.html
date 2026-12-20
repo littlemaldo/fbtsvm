@@ -204,7 +204,7 @@
   #win button:hover { filter: brightness(.92); }
   #win .win-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   #wintime { font-size: 20px; opacity: .9; }
-  /* Settings sheet: sound volume now, and room for more options later. */
+  /* Settings sheet: sound, card moves, draw count. */
   #settings {
     display: none;
     position: fixed;
@@ -224,6 +224,8 @@
     border-radius: 14px;
     box-shadow: 0 12px 40px rgba(0,0,0,.45);
     padding: 18px 20px 16px;
+    max-height: 100%;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -235,17 +237,17 @@
   #volSlider { flex: 1; min-width: 0; height: 28px; accent-color: #ffd600; }
   #volVal { min-width: 3em; text-align: right; opacity: .9; }
   #settingsCard .setting-block { display: flex; flex-direction: column; gap: 8px; }
-  #inputMode { display: flex; gap: 6px; }
-  #inputMode label { flex: 1; }
-  #inputMode input { position: absolute; opacity: 0; width: 0; height: 0; }
-  #inputMode span {
+  #inputMode, #drawMode { display: flex; gap: 6px; }
+  #inputMode label, #drawMode label { flex: 1; }
+  #inputMode input, #drawMode input { position: absolute; opacity: 0; width: 0; height: 0; }
+  #inputMode span, #drawMode span {
     display: block; text-align: center; padding: 9px 2px; border-radius: 8px;
     background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28);
     font-size: 15px; white-space: nowrap; cursor: pointer;
   }
-  #inputMode input:checked + span { background: #ffd600; border-color: #ffd600; color: #1b2e12; font-weight: 600; }
-  #inputMode input:focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
-  #inputHint { font-size: 13px; line-height: 1.35; opacity: .82; }
+  #inputMode input:checked + span, #drawMode input:checked + span { background: #ffd600; border-color: #ffd600; color: #1b2e12; font-weight: 600; }
+  #inputMode input:focus-visible + span, #drawMode input:focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
+  #inputHint, #drawHint { font-size: 13px; line-height: 1.35; opacity: .82; }
   #settingsCard button {
     background: #ffd600;
     color: #1b2e12;
@@ -336,6 +338,14 @@
           <label><input type="radio" name="inputMode" value="click"><span>Click</span></label>
         </div>
         <div id="inputHint"></div>
+      </div>
+      <div class="setting-block">
+        <span class="setting-name" id="drawModeLabel">Draw</span>
+        <div id="drawMode" role="radiogroup" aria-labelledby="drawModeLabel">
+          <label><input type="radio" name="drawMode" value="1" checked><span>Draw 1</span></label>
+          <label><input type="radio" name="drawMode" value="3"><span>Draw 3</span></label>
+        </div>
+        <div id="drawHint"></div>
       </div>
       <button id="settingsClose" type="button">Done</button>
     </div>
@@ -445,6 +455,8 @@
   const $settingsClose = document.getElementById('settingsClose');
   const $inputRadios = document.querySelectorAll('input[name="inputMode"]');
   const $inputHint = document.getElementById('inputHint');
+  const $drawRadios = document.querySelectorAll('input[name="drawMode"]');
+  const $drawHint = document.getElementById('drawHint');
 
   function fmtTime(ms) {
     const s = Math.floor(ms / 1000);
@@ -549,9 +561,36 @@
 
   $inputRadios.forEach(r => r.addEventListener('change', () => { if (r.checked) setInputMode(r.value); }));
 
+  // ---- Draw: turn over 1 card or 3 cards from the stock ----
+  const DRAW_KEY = 'klondike-draw';
+  const DRAW_HINTS = {
+    1: 'Draw 1: each tap on the deck turns over one card.',
+    3: 'Draw 3: each tap on the deck turns over three cards. Only the top card can move.'
+  };
+  let drawCount = 1;
+  try {
+    const savedDraw = localStorage.getItem(DRAW_KEY);
+    if (savedDraw === '1' || savedDraw === '3') drawCount = Number(savedDraw);
+  } catch (_) {}
+
+  function updateDrawUI() {
+    $drawRadios.forEach(r => { r.checked = Number(r.value) === drawCount; });
+    $drawHint.textContent = DRAW_HINTS[drawCount];
+  }
+
+  function setDrawCount(v) {
+    if (v !== 1 && v !== 3) return;
+    drawCount = v;
+    try { localStorage.setItem(DRAW_KEY, String(v)); } catch (_) {}
+    updateDrawUI();
+  }
+
+  $drawRadios.forEach(r => r.addEventListener('change', () => { if (r.checked) setDrawCount(Number(r.value)); }));
+
   function openSettings() {
     updateVolumeUI();
     updateInputUI();
+    updateDrawUI();
     $settings.classList.add('open');
     $settings.setAttribute('aria-hidden', 'false');
   }
@@ -957,7 +996,8 @@
     waste = s.waste;
     foundations = s.foundations;
     tableau = s.tableau;
-    moves = s.moves;
+    // An undo counts as a move. The undone move keeps its count too.
+    moves = Math.max(moves, s.moves) + 1;
     drag = null;
     lastAutoClickAt = -1000;
     startClock();
@@ -1121,10 +1161,15 @@
       waste = [];
       recycled = true;
     } else {
-      const card = stock.pop();
-      card.faceUp = true;
-      waste.push(card);
+      const n = Math.min(drawCount, stock.length);
+      for (let i = 0; i < n; i++) {
+        const card = stock.pop();
+        card.faceUp = true;
+        waste.push(card);
+      }
     }
+    moves++; // a draw counts as a move
+    updateMoves();
     render();
     // Flipping the waste back into the stock gets a short riffle; a normal draw gets a swish.
     if (recycled) playShuffle(0.7);
@@ -2313,6 +2358,7 @@
   window.openSettings = openSettings;
   updateVolumeUI();
   updateInputUI();
+  updateDrawUI();
   let resizeTimer = null;
   function relayout() { drag = null; layout(); render(); }
 
@@ -2381,7 +2427,7 @@
     const b = document.getElementById('bar').getBoundingClientRect();
     const env = [sp.paddingTop, sp.paddingRight, sp.paddingBottom, sp.paddingLeft].map(v => Math.round(parseFloat(v) || 0)).join(',');
     $diag.textContent = [
-      'v11 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
+      'v12 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
       'vv ' + (vv ? Math.round(vv.width) + 'x' + Math.round(vv.height) + ' off ' + Math.round(vv.offsetTop) + ' page ' + Math.round(vv.pageTop) + ' scale ' + vv.scale.toFixed(2) : 'none'),
       'scroll ' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) + ' screen ' + screen.width + 'x' + screen.height + ' dpr ' + devicePixelRatio,
       'env ' + env + ' sat ' + insets.sat + ' sab ' + insets.sab,
