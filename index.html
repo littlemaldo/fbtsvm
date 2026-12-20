@@ -110,7 +110,6 @@
   /* Phones held sideways: the buttons move to a left column, the title is
      dropped, and the board gets the full height for bigger cards. */
   @media (orientation: landscape) and (max-height: 540px) {
-    html { justify-content: center; }
     body { flex-direction: row; align-items: stretch; width: 100%; }
     #bar {
       flex-direction: column;
@@ -126,7 +125,7 @@
     #bar .short { display: inline; }
     #bar button { width: 100%; }
     #bar #status, #bar #movesLabel { text-align: center; }
-    body > #game { margin: auto; padding-top: 12px; padding-right: var(--sar); padding-bottom: calc(12px + var(--sab)); }
+    body > #game { margin: 0 auto; padding-top: 0; padding-right: var(--sar); padding-bottom: calc(8px + var(--sab)); }
   }
   #game { display: flex; flex-direction: column; gap: calc(var(--cw) * .25); padding-bottom: calc(var(--cw) * .3 + var(--sab)); touch-action: none; }
   .row { display: flex; gap: calc(var(--cw) * .15); }
@@ -363,7 +362,7 @@
     if (compactLandscape) {
       // Sideways phone: the bar is a left-hand column, so the board can use the full height.
       byW = (window.innerWidth - barRect.width - sar - 2 * PAD) / 8.25; // 7 piles + 6 gaps
-      byH = (window.innerHeight - sab - 36) / 4.35; // 12 px top and bottom pad + 12 px spare, top row, gap, starting column
+      byH = (window.innerHeight - sab - 28) / 4.35; // 8 px top and bottom pad + 12 px spare, top row, gap, starting column
       maxCw = 84;
     } else if (PORT_MQ.matches) {
       // Upright phone: pile width 1 card, gap .04 card, 2 px side margin (see the CSS media query).
@@ -384,6 +383,10 @@
       const free = window.innerHeight - sat - barRect.height;
       const top = sat + Math.max(8, Math.round((free - 4.325 * CW) / 2));
       gameEl.style.marginTop = top + 'px';
+    } else if (compactLandscape) {
+      // Sideways phone: pin the board near the top. Longer columns then grow
+      // downward, so the slots never move when a stack gets taller.
+      gameEl.style.marginTop = Math.max(8, sat) + 'px';
     } else {
       gameEl.style.marginTop = '';
     }
@@ -2173,9 +2176,10 @@
       const sab = insets.sab;
       let room;
       if (compactLandscape) {
-        // Landscape phone: the board is centered, so keep room for the 12 px top
-        // and bottom pads plus an 8 px margin on each side.
-        room = window.innerHeight - sab - 24 - 16 - 0.25 * CW - 1.45 * CW - 1.45 * CW;
+        // Landscape phone: the board top is fixed. A column may grow down to
+        // 8 px above the bottom edge (plus the home bar).
+        const gameTop = document.getElementById('game').getBoundingClientRect().top;
+        room = window.innerHeight - sab - 8 - gameTop - 0.25 * CW - 1.45 * CW - 1.45 * CW;
       } else if (PORT_MQ.matches) {
         // Upright phone: a column may grow down to 8 px above the bottom bar.
         const barTop = window.innerHeight - document.getElementById('bar').getBoundingClientRect().height;
