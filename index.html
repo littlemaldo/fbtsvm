@@ -25,7 +25,6 @@
   html, body {
     margin: 0;
     min-height: 100%;
-    background: #1b5e20;
     color: #fff;
     font-family: "Segoe UI", Arial, sans-serif;
     display: flex;
@@ -36,7 +35,24 @@
     overscroll-behavior: none;
     -webkit-text-size-adjust: 100%;
   }
+  /* Felt look: a soft light in the middle, darker edges and a faint weave.
+     The top edge stays #1b5e20, so it joins the solid top bar with no seam. */
+  html {
+    background-color: #1b5e20;
+    background-image:
+      repeating-linear-gradient(45deg, rgba(0,0,0,.035) 0 1px, transparent 1px 5px),
+      repeating-linear-gradient(-45deg, rgba(0,0,0,.035) 0 1px, transparent 1px 5px),
+      radial-gradient(95% 60% at 50% 58%, rgba(255,255,255,.085), rgba(255,255,255,0) 70%),
+      radial-gradient(130% 95% at 50% 50%, rgba(0,0,0,0) 62%, rgba(0,0,0,.34) 100%);
+  }
+  /* Solid, full-width bar pinned to the top of the screen. On iOS 26/27 home
+     screen apps, an opaque fixed or sticky bar at the top makes the status bar
+     a solid band in the bar's colour and removes the system blur band. */
   #bar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background-color: #1b5e20;
     width: 100%;
     box-sizing: border-box;
     display: flex;
@@ -102,6 +118,7 @@
       justify-content: center;
       align-items: stretch;
       width: auto;
+      background-color: transparent;
       padding: max(8px, var(--sat)) 6px calc(8px + var(--sab)) calc(6px + var(--sal));
       gap: 8px;
       font-size: 13px;
@@ -190,7 +207,7 @@
     html { height: 100%; }
     body { flex: 1; width: 100%; }
     #game { margin-top: auto; margin-bottom: auto; }
-    .row { gap: calc(var(--cw) * .06); }
+    .row { gap: calc(var(--cw) * .04); }
     .pile { width: var(--cw); }
     .pile.waste { width: calc(var(--cw) * 1.6); }
     .card { box-sizing: border-box; }
@@ -207,7 +224,7 @@
     <span id="status"></span>
     <span id="movesLabel"></span>
   </div>
-  <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:var(--sat) var(--sar) var(--sab) var(--sal)"></div>
+  <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"></div>
   <div id="game">
     <div class="row" id="topRow"></div>
     <div class="row" id="tabRow"></div>
@@ -235,13 +252,46 @@
   const PORT_MQ = window.matchMedia('(orientation: portrait) and (max-width: 540px)');
   let compactLandscape = false;
 
+  // Safe-area insets, read from a probe that uses env(). On iOS home screen
+  // apps env() can drop to 0 after a rotation, which moves the top bar under
+  // the status bar. Learn the status bar height from a normal layout, then
+  // use it again when the page later covers the status bar.
+  let insets = {sat: 0, sar: 0, sab: 0, sal: 0};
+  let topInsetFallback = 0;
+  function readInsets() {
+    const sp = getComputedStyle(document.getElementById('safeProbe'));
+    const rawTop = parseFloat(sp.paddingTop) || 0;
+    let top = rawTop, right = parseFloat(sp.paddingRight) || 0;
+    let bottom = parseFloat(sp.paddingBottom) || 0, left = parseFloat(sp.paddingLeft) || 0;
+    const portrait = window.innerHeight >= window.innerWidth;
+    const standalone = window.navigator.standalone === true ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (standalone && portrait) {
+      if (rawTop > 0) {
+        topInsetFallback = rawTop;
+      } else {
+        // With the "default" status bar the page starts below the status bar,
+        // so the gap between screen and page is the status bar height.
+        const covered = window.screen.height - window.innerHeight;
+        if (covered > 1) topInsetFallback = Math.max(topInsetFallback, covered);
+        else if (topInsetFallback > 0) top = topInsetFallback;
+      }
+    }
+    if (portrait) { left = 0; right = 0; } // no side notches when upright
+    insets = {sat: top, sar: right, sab: bottom, sal: left};
+    const s = document.documentElement.style;
+    s.setProperty('--sat', top + 'px');
+    s.setProperty('--sar', right + 'px');
+    s.setProperty('--sab', bottom + 'px');
+    s.setProperty('--sal', left + 'px');
+  }
+
   // Size the cards so all 7 columns fit on the screen without scrolling.
   // On a desktop window the width stays at 80 px, so the look does not change.
   function layout() {
+    readInsets();
     const barRect = document.getElementById('bar').getBoundingClientRect();
-    const sp = getComputedStyle(document.getElementById('safeProbe'));
-    const sal = parseFloat(sp.paddingLeft) || 0, sar = parseFloat(sp.paddingRight) || 0;
-    const sab = parseFloat(sp.paddingBottom) || 0;
+    const {sab, sal, sar} = insets;
     const PAD = 8; // side margin in px
     compactLandscape = LAND_MQ.matches;
     let byW, byH, maxCw = 80;
@@ -251,8 +301,8 @@
       byH = (window.innerHeight - sab - 12) / 4.35; // top row, gap, starting column, bottom pad
       maxCw = 84;
     } else if (PORT_MQ.matches) {
-      // Upright phone: pile width 1 card, gap .06 card, 4 px side margin (see the CSS media query).
-      byW = (window.innerWidth - sal - sar - 2 * 4) / 7.36; // 7 cards + 6 gaps
+      // Upright phone: pile width 1 card, gap .04 card, 2 px side margin (see the CSS media query).
+      byW = (window.innerWidth - sal - sar - 2 * 2) / 7.24; // 7 cards + 6 gaps
       byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
     } else {
       byW = (window.innerWidth - sal - sar - 2 * PAD - 14) / 7.9; // 7 cards + 6 gaps + card borders
@@ -1104,11 +1154,11 @@
   function ctIndex(rank, suit, t) {
     // "10" keeps natural digit shapes at a slightly smaller size, so it stays readable.
     const r = rank === '10'
-      ? '<text x="16.3" y="30.5" text-anchor="middle" font-family="\'Segoe UI\', Arial, sans-serif" ' +
-        'font-size="25" font-weight="700" fill="' + t.ink + '">10</text>'
-      : '<text x="13" y="30.5" text-anchor="middle" font-family="\'Segoe UI\', Arial, sans-serif" ' +
-        'font-size="29" font-weight="700" fill="' + t.ink + '">' + rank + '</text>';
-    return r + ctSuit(suit, 13, 43.5, 17, t.ink);
+      ? '<text x="15.5" y="30.8" text-anchor="middle" font-family="\'Segoe UI\', Arial, sans-serif" ' +
+        'font-size="24" font-weight="700" fill="' + t.ink + '">10</text>'
+      : '<text x="13" y="31" text-anchor="middle" font-family="\'Segoe UI\', Arial, sans-serif" ' +
+        'font-size="33" font-weight="700" fill="' + t.ink + '">' + rank + '</text>';
+    return r + ctSuit(suit, 13.2, 49, 19, t.ink);
   }
 
   // ---- Robe patterns (clipped to the torso / centre panel) ----
@@ -2034,8 +2084,7 @@
       if (y > tallestY) tallestY = y;
     }
     if (tallestY > 0) {
-      const sp = getComputedStyle(document.getElementById('safeProbe'));
-      const sab = parseFloat(sp.paddingBottom) || 0;
+      const sab = insets.sab;
       const barBottom = compactLandscape ? 0 : document.getElementById('bar').getBoundingClientRect().bottom;
       // Room for a column's bottom card: screen - bar - bottom pad - gap - top row - the card itself.
       const room = window.innerHeight - barBottom - (0.3 * CW + sab) - 0.25 * CW - 1.45 * CW - 1.45 * CW;
@@ -2102,9 +2151,14 @@
   window.toggleMute = toggleMute;
   updateMuteButton();
   let resizeTimer = null;
+  function relayout() { drag = null; layout(); render(); }
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { drag = null; layout(); render(); }, 80);
+    resizeTimer = setTimeout(relayout, 80);
+  });
+  // iOS updates the screen size and safe areas a little late after a rotation.
+  window.addEventListener('orientationchange', () => {
+    [80, 250, 600, 1000].forEach(ms => setTimeout(relayout, ms));
   });
 
   // Background / close: pause the clock and save. Return: resume the clock.

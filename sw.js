@@ -1,6 +1,6 @@
 // Offline cache for Klondike Solitaire.
 // Bump CACHE when index.html or any listed file changes, so phones get the new version.
-const CACHE = 'klondike-v4';
+const CACHE = 'klondike-v5';
 const ASSETS = [
   './index.html',
   './manifest.webmanifest',
