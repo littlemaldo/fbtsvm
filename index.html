@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#1b5e20">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- Keep "default" (not "black-translucent"): on iOS 26+, content under the status bar gets a system blur band. With "default" the status bar is a solid strip in the theme color. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Solitaire">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
@@ -150,6 +151,8 @@
   }
   .card.dragging { outline: 3px solid #ffd600; outline-offset: -1px; opacity: .85; cursor: grabbing; pointer-events: none; }
   .pile.hover .slot { border: 2px solid #ffd600; }
+  /* No grey tap flash over the cards on iPhone. */
+  .pile, .card { -webkit-tap-highlight-color: transparent; }
   #winFx {
     display: none;
     position: fixed;
@@ -182,6 +185,16 @@
   #win button:hover { filter: brightness(.92); }
   #win .win-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   #wintime { font-size: 20px; opacity: .9; }
+  /* Phones held upright: tighter column gaps, so the cards are larger. The board is centered in the space under the bar. */
+  @media (orientation: portrait) and (max-width: 540px) {
+    html { height: 100%; }
+    body { flex: 1; width: 100%; }
+    #game { margin-top: auto; margin-bottom: auto; }
+    .row { gap: calc(var(--cw) * .06); }
+    .pile { width: var(--cw); }
+    .pile.waste { width: calc(var(--cw) * 1.6); }
+    .card { box-sizing: border-box; }
+  }
 </style>
 </head>
 <body>
@@ -218,6 +231,8 @@
   let FX_W = 80, FX_H = 112;
   // Short, wide screens (phones held sideways) get the compact landscape layout.
   const LAND_MQ = window.matchMedia('(orientation: landscape) and (max-height: 540px)');
+  // Phones held upright get the portrait layout (see the CSS media query).
+  const PORT_MQ = window.matchMedia('(orientation: portrait) and (max-width: 540px)');
   let compactLandscape = false;
 
   // Size the cards so all 7 columns fit on the screen without scrolling.
@@ -235,6 +250,10 @@
       byW = (window.innerWidth - barRect.width - sar - 2 * PAD) / 8.25; // 7 piles + 6 gaps
       byH = (window.innerHeight - sab - 12) / 4.35; // top row, gap, starting column, bottom pad
       maxCw = 84;
+    } else if (PORT_MQ.matches) {
+      // Upright phone: pile width 1 card, gap .06 card, 4 px side margin (see the CSS media query).
+      byW = (window.innerWidth - sal - sar - 2 * 4) / 7.36; // 7 cards + 6 gaps
+      byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
     } else {
       byW = (window.innerWidth - sal - sar - 2 * PAD - 14) / 7.9; // 7 cards + 6 gaps + card borders
       byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
