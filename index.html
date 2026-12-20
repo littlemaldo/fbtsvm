@@ -84,7 +84,7 @@
   #bar button:disabled { opacity: .45; cursor: default; background: #fff; }
   #bar .short { display: none; }
   #bar #barInfo { display: contents; }
-  #topShade { display: none; }
+  #topShade, #bottomShade { display: none; }
   /* Narrow screens: drop the title, shorten the Auto Complete label */
   @media (max-width: 800px) {
     #bar .title { display: none; }
@@ -126,6 +126,12 @@
     #bar button { width: 100%; }
     #bar #status, #bar #movesLabel { text-align: center; }
     body > #game { margin: 0 auto; padding-top: 0; padding-right: var(--sar); padding-bottom: calc(8px + var(--sab)); }
+    /* Solid green bars at the top and bottom edges, like the upright layout.
+       They keep the board steady through rotation and hide any iOS status
+       bar band behind a flat green edge. */
+    #topShade, #bottomShade { display: block; position: fixed; left: 0; right: 0; background-color: #1b5e20; pointer-events: none; z-index: 21; }
+    #topShade { top: 0; height: max(8px, var(--sat)); }
+    #bottomShade { bottom: 0; height: calc(8px + var(--sab)); }
   }
   #game { display: flex; flex-direction: column; gap: calc(var(--cw) * .25); padding-bottom: calc(var(--cw) * .3 + var(--sab)); touch-action: none; }
   .row { display: flex; gap: calc(var(--cw) * .15); }
@@ -229,6 +235,18 @@
   #settingsCard .setting-name { min-width: 3.6em; }
   #volSlider { flex: 1; min-width: 0; height: 28px; accent-color: #ffd600; }
   #volVal { min-width: 3em; text-align: right; opacity: .9; }
+  #settingsCard .setting-block { display: flex; flex-direction: column; gap: 8px; }
+  #inputMode { display: flex; gap: 6px; }
+  #inputMode label { flex: 1; }
+  #inputMode input { position: absolute; opacity: 0; width: 0; height: 0; }
+  #inputMode span {
+    display: block; text-align: center; padding: 9px 2px; border-radius: 8px;
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28);
+    font-size: 15px; white-space: nowrap; cursor: pointer;
+  }
+  #inputMode input:checked + span { background: #ffd600; border-color: #ffd600; color: #1b2e12; font-weight: 600; }
+  #inputMode input:focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
+  #inputHint { font-size: 13px; line-height: 1.35; opacity: .82; }
   #settingsCard button {
     background: #ffd600;
     color: #1b2e12;
@@ -269,6 +287,7 @@
 </head>
 <body>
   <div id="topShade"></div>
+  <div id="bottomShade"></div>
   <div id="bar">
     <span class="title">Klondike Solitaire</span>
     <button onclick="newGame()">New Game</button>
@@ -299,6 +318,15 @@
         <input id="volSlider" type="range" min="0" max="100" step="1" value="50" aria-label="Sound volume">
         <span id="volVal">50%</span>
       </label>
+      <div class="setting-block">
+        <span class="setting-name" id="inputModeLabel">Card moves</span>
+        <div id="inputMode" role="radiogroup" aria-labelledby="inputModeLabel">
+          <label><input type="radio" name="inputMode" value="both" checked><span>Both</span></label>
+          <label><input type="radio" name="inputMode" value="drag"><span>Drag</span></label>
+          <label><input type="radio" name="inputMode" value="click"><span>Click</span></label>
+        </div>
+        <div id="inputHint"></div>
+      </div>
       <button id="settingsClose" type="button">Done</button>
     </div>
   </div>
@@ -416,6 +444,8 @@
   const $volSlider = document.getElementById('volSlider');
   const $volVal = document.getElementById('volVal');
   const $settingsClose = document.getElementById('settingsClose');
+  const $inputRadios = document.querySelectorAll('input[name="inputMode"]');
+  const $inputHint = document.getElementById('inputHint');
 
   function fmtTime(ms) {
     const s = Math.floor(ms / 1000);
@@ -493,8 +523,36 @@
     updateVolumeUI();
   }
 
+  // ---- Card moves: drag, click (move to the next open spot), or both ----
+  const INPUT_KEY = 'klondike-input';
+  const INPUT_HINTS = {
+    both: 'Drag a card, or click it to move it to the next open spot.',
+    drag: 'Drag cards to move them. A click does not move a card.',
+    click: 'Click a card to move it to the next open spot. Dragging is off.'
+  };
+  let inputMode = 'both';
+  try {
+    const savedInput = localStorage.getItem(INPUT_KEY);
+    if (savedInput === 'both' || savedInput === 'drag' || savedInput === 'click') inputMode = savedInput;
+  } catch (_) {}
+
+  function updateInputUI() {
+    $inputRadios.forEach(r => { r.checked = r.value === inputMode; });
+    $inputHint.textContent = INPUT_HINTS[inputMode];
+  }
+
+  function setInputMode(v) {
+    if (v !== 'both' && v !== 'drag' && v !== 'click') return;
+    inputMode = v;
+    try { localStorage.setItem(INPUT_KEY, v); } catch (_) {}
+    updateInputUI();
+  }
+
+  $inputRadios.forEach(r => r.addEventListener('change', () => { if (r.checked) setInputMode(r.value); }));
+
   function openSettings() {
     updateVolumeUI();
+    updateInputUI();
     $settings.classList.add('open');
     $settings.setAttribute('aria-hidden', 'false');
   }
@@ -1134,6 +1192,7 @@
 
   function tryClickMove(src, srcPile, cards) {
     if (suppressClick || autoCompleting) return false; // ignore clicks after a drag or during auto-complete
+    if (inputMode === 'drag') return false; // drag-only: a click does not move a card
     const now = performance.now();
     if (now - lastAutoClickAt < 240) return false; // double-click shouldn't chain moves
     const moved = autoMove(src, srcPile, cards);
@@ -2044,7 +2103,7 @@
   });
 
   function startDrag(e, src, srcPile, cards, els) {
-    if (autoCompleting) return;
+    if (autoCompleting || inputMode === 'click') return; // click-only: dragging is off
     e.preventDefault();
     // No lift on touch: the cards stay under the finger and follow it from the first pixel.
     drag = {src, srcPile, cards, els, x0: e.clientX, y0: e.clientY, active: false,
@@ -2254,6 +2313,7 @@
   window.autoComplete = autoComplete;
   window.openSettings = openSettings;
   updateVolumeUI();
+  updateInputUI();
   let resizeTimer = null;
   function relayout() { drag = null; layout(); render(); }
   window.addEventListener('resize', () => {
