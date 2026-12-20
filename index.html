@@ -84,7 +84,7 @@
   #bar button:disabled { opacity: .45; cursor: default; background: #fff; }
   #bar .short { display: none; }
   #bar #barInfo { display: contents; }
-  #topShade, #bottomShade { display: none; }
+  #topShade { display: none; }
   /* Narrow screens: drop the title, shorten the Auto Complete label */
   @media (max-width: 800px) {
     #bar .title { display: none; }
@@ -126,12 +126,9 @@
     #bar button { width: 100%; }
     #bar #status, #bar #movesLabel { text-align: center; }
     body > #game { margin: 0 auto; padding-top: 0; padding-right: var(--sar); padding-bottom: calc(8px + var(--sab)); }
-    /* Solid green bars at the top and bottom edges, like the upright layout.
-       They keep the board steady through rotation and hide any iOS status
-       bar band behind a flat green edge. */
-    #topShade, #bottomShade { display: block; position: fixed; left: 0; right: 0; background-color: #1b5e20; pointer-events: none; z-index: 21; }
-    #topShade { top: 0; height: max(8px, var(--sat)); }
-    #bottomShade { bottom: 0; height: calc(8px + var(--sab)); }
+    /* Opaque green strip at the top edge, like the upright layout: it hides
+       any iOS status bar band behind a flat green edge. */
+    #topShade { display: block; position: fixed; top: 0; left: 0; right: 0; height: max(8px, var(--sat)); background-color: #1b5e20; pointer-events: none; z-index: 21; }
   }
   #game { display: flex; flex-direction: column; gap: calc(var(--cw) * .25); padding-bottom: calc(var(--cw) * .3 + var(--sab)); touch-action: none; }
   .row { display: flex; gap: calc(var(--cw) * .15); }
@@ -287,7 +284,6 @@
 </head>
 <body>
   <div id="topShade"></div>
-  <div id="bottomShade"></div>
   <div id="bar">
     <span class="title">Klondike Solitaire</span>
     <button onclick="newGame()">New Game</button>
@@ -297,6 +293,7 @@
     <span id="barInfo"><span id="status"></span><span id="movesLabel"></span></span>
   </div>
   <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"></div>
+  <div id="lvhProbe" style="position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;height:100vh;height:100lvh"></div>
   <div id="game">
     <div class="row" id="topRow"></div>
     <div class="row" id="tabRow"></div>
@@ -350,6 +347,7 @@
   // use it again when the page later covers the status bar.
   let insets = {sat: 0, sar: 0, sab: 0, sal: 0};
   let topInsetFallback = 0;
+  let viewH = 0; // upright layout height: the full screen, even when iOS reports a short viewport
   function readInsets() {
     const sp = getComputedStyle(document.getElementById('safeProbe'));
     const rawTop = parseFloat(sp.paddingTop) || 0;
@@ -358,19 +356,32 @@
     const portrait = window.innerHeight >= window.innerWidth;
     const standalone = window.navigator.standalone === true ||
       (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    viewH = window.innerHeight;
+    let fillH = 0; // page height in px when iOS reports a viewport shorter than the screen
     if (standalone && portrait) {
+      // iOS 26+ Home Screen apps sometimes give a viewport one status bar
+      // shorter than the screen, which leaves a blank band under the page.
+      // 100lvh (the large viewport) is then the real screen height: size the
+      // page to it, and let the top inset cover the status bar again.
+      const lvh = document.getElementById('lvhProbe').offsetHeight || window.innerHeight;
+      if (lvh > viewH + 1) {
+        top = Math.max(top, lvh - viewH);
+        viewH = lvh;
+        fillH = lvh;
+      }
       if (rawTop > 0) {
         topInsetFallback = rawTop;
       } else {
-        // With the "default" status bar the page starts below the status bar,
-        // so the gap between screen and page is the status bar height.
+        // With the "default" status bar the page can start below the status
+        // bar, so the gap between screen and page is the status bar height.
         const covered = window.screen.height - window.innerHeight;
         if (covered > 1) topInsetFallback = Math.max(topInsetFallback, covered);
-        else if (topInsetFallback > 0) top = topInsetFallback;
+        else if (topInsetFallback > 0 && top === 0) top = topInsetFallback;
       }
     }
     if (portrait) { left = 0; right = 0; } // no side notches when upright
     insets = {sat: top, sar: right, sab: bottom, sal: left};
+    document.documentElement.style.height = fillH ? fillH + 'px' : '';
     const s = document.documentElement.style;
     s.setProperty('--sat', top + 'px');
     s.setProperty('--sar', right + 'px');
@@ -395,7 +406,7 @@
     } else if (PORT_MQ.matches) {
       // Upright phone: pile width 1 card, gap .04 card, 2 px side margin (see the CSS media query).
       byW = (window.innerWidth - sal - sar - 2 * 2) / 7.24; // 7 cards + 6 gaps
-      byH = (window.innerHeight - sat - barRect.height - 12) / 4.6; // top inset, bottom bar, top row, gap, 7-card column
+      byH = (viewH - sat - barRect.height - 12) / 4.6; // top inset, bottom bar, top row, gap, 7-card column
     } else {
       byW = (window.innerWidth - sal - sar - 2 * PAD - 14) / 7.9; // 7 cards + 6 gaps + card borders
       byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
@@ -408,7 +419,7 @@
     // a 7-card column). Longer columns then grow downward, so the slots never move.
     const gameEl = document.getElementById('game');
     if (PORT_MQ.matches) {
-      const free = window.innerHeight - sat - barRect.height;
+      const free = viewH - sat - barRect.height;
       const top = sat + Math.max(8, Math.round((free - 4.325 * CW) / 2));
       gameEl.style.marginTop = top + 'px';
     } else if (compactLandscape) {
@@ -2241,7 +2252,7 @@
         room = window.innerHeight - sab - 8 - gameTop - 0.25 * CW - 1.45 * CW - 1.45 * CW;
       } else if (PORT_MQ.matches) {
         // Upright phone: a column may grow down to 8 px above the bottom bar.
-        const barTop = window.innerHeight - document.getElementById('bar').getBoundingClientRect().height;
+        const barTop = viewH - document.getElementById('bar').getBoundingClientRect().height;
         const gameTop = document.getElementById('game').getBoundingClientRect().top;
         room = barTop - 8 - gameTop - 0.25 * CW - 1.45 * CW - 1.45 * CW;
       } else {
