@@ -110,6 +110,8 @@
   /* Phones held sideways: the buttons move to a left column, the title is
      dropped, and the board gets the full height for bigger cards. */
   @media (orientation: landscape) and (max-height: 540px) {
+    /* The board fits the screen by design: never scroll. */
+    html, body { height: 100%; overflow: hidden; }
     body { flex-direction: row; align-items: stretch; width: 100%; }
     #bar {
       flex-direction: column;
@@ -254,12 +256,22 @@
     font-weight: 600;
     cursor: pointer;
   }
-  #settingsCard button:hover { filter: brightness(.94); }
+      #settingsCard button:hover { filter: brightness(.94); }
+  /* Diagnostics box (tap the Time label 6 times to show it). */
+  #diag {
+    display: none; position: fixed; left: 4px; top: 4px; z-index: 90;
+    max-width: calc(100vw - 16px); box-sizing: border-box; padding: 6px 8px; border-radius: 6px;
+    background: rgba(0,0,0,.78); color: #fff;
+    font: 11px/1.4 Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+    pointer-events: none;
+  }
+  #diag.show { display: block; }
   /* Phones held upright: tighter column gaps, so the cards are larger. The
      buttons sit in a bottom bar and the board is centered above it. */
   @media (orientation: portrait) and (max-width: 540px) {
-    html { height: 100%; }
-    body { flex: 1; width: 100%; }
+    /* The screen fills the game by design: never scroll. */
+    html { height: 100%; overflow: hidden; }
+    body { flex: 1; width: 100%; overflow: hidden; }
     /* Thin opaque strip at the very top: keeps the iOS status bar solid. */
     #topShade { display: block; position: fixed; top: 0; left: 0; right: 0; height: 8px; z-index: 21; background-color: #1b5e20; pointer-events: none; }
     #bar {
@@ -294,6 +306,7 @@
   </div>
   <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"></div>
   <div id="lvhProbe" style="position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;height:100vh;height:100lvh"></div>
+  <div id="diag"></div>
   <div id="game">
     <div class="row" id="topRow"></div>
     <div class="row" id="tabRow"></div>
@@ -341,47 +354,22 @@
   const PORT_MQ = window.matchMedia('(orientation: portrait) and (max-width: 540px)');
   let compactLandscape = false;
 
-  // Safe-area insets, read from a probe that uses env(). On iOS home screen
-  // apps env() can drop to 0 after a rotation, which moves the top bar under
-  // the status bar. Learn the status bar height from a normal layout, then
-  // use it again when the page later covers the status bar.
+  // Safe-area insets, read from a probe that uses env().
   let insets = {sat: 0, sar: 0, sab: 0, sal: 0};
-  let topInsetFallback = 0;
-  let viewH = 0; // upright layout height: the full screen, even when iOS reports a short viewport
+  function isStandalone() {
+    return window.navigator.standalone === true ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  }
   function readInsets() {
     const sp = getComputedStyle(document.getElementById('safeProbe'));
-    const rawTop = parseFloat(sp.paddingTop) || 0;
-    let top = rawTop, right = parseFloat(sp.paddingRight) || 0;
+    let top = parseFloat(sp.paddingTop) || 0, right = parseFloat(sp.paddingRight) || 0;
     let bottom = parseFloat(sp.paddingBottom) || 0, left = parseFloat(sp.paddingLeft) || 0;
     const portrait = window.innerHeight >= window.innerWidth;
-    const standalone = window.navigator.standalone === true ||
-      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    viewH = window.innerHeight;
-    let fillH = 0; // page height in px when iOS reports a viewport shorter than the screen
-    if (standalone && portrait) {
-      // iOS 26+ Home Screen apps sometimes give a viewport one status bar
-      // shorter than the screen, which leaves a blank band under the page.
-      // 100lvh (the large viewport) is then the real screen height: size the
-      // page to it, and let the top inset cover the status bar again.
-      const lvh = document.getElementById('lvhProbe').offsetHeight || window.innerHeight;
-      if (lvh > viewH + 1) {
-        top = Math.max(top, lvh - viewH);
-        viewH = lvh;
-        fillH = lvh;
-      }
-      if (rawTop > 0) {
-        topInsetFallback = rawTop;
-      } else {
-        // With the "default" status bar the page can start below the status
-        // bar, so the gap between screen and page is the status bar height.
-        const covered = window.screen.height - window.innerHeight;
-        if (covered > 1) topInsetFallback = Math.max(topInsetFallback, covered);
-        else if (topInsetFallback > 0 && top === 0) top = topInsetFallback;
-      }
-    }
     if (portrait) { left = 0; right = 0; } // no side notches when upright
+    // A phone held sideways has no top safe area. Ignore a stale env() value
+    // that iOS can report after a rotation, so the top edge stays 8 px.
+    if (!portrait && LAND_MQ.matches) top = 0;
     insets = {sat: top, sar: right, sab: bottom, sal: left};
-    document.documentElement.style.height = fillH ? fillH + 'px' : '';
     const s = document.documentElement.style;
     s.setProperty('--sat', top + 'px');
     s.setProperty('--sar', right + 'px');
@@ -406,7 +394,7 @@
     } else if (PORT_MQ.matches) {
       // Upright phone: pile width 1 card, gap .04 card, 2 px side margin (see the CSS media query).
       byW = (window.innerWidth - sal - sar - 2 * 2) / 7.24; // 7 cards + 6 gaps
-      byH = (viewH - sat - barRect.height - 12) / 4.6; // top inset, bottom bar, top row, gap, 7-card column
+      byH = (window.innerHeight - sat - barRect.height - 12) / 4.6; // top inset, bottom bar, top row, gap, 7-card column
     } else {
       byW = (window.innerWidth - sal - sar - 2 * PAD - 14) / 7.9; // 7 cards + 6 gaps + card borders
       byH = (window.innerHeight - barRect.height - sab - 12) / 4.6; // bar, top row, gap, 7-card column, bottom pad
@@ -419,7 +407,7 @@
     // a 7-card column). Longer columns then grow downward, so the slots never move.
     const gameEl = document.getElementById('game');
     if (PORT_MQ.matches) {
-      const free = viewH - sat - barRect.height;
+      const free = window.innerHeight - sat - barRect.height;
       const top = sat + Math.max(8, Math.round((free - 4.325 * CW) / 2));
       gameEl.style.marginTop = top + 'px';
     } else if (compactLandscape) {
@@ -2252,7 +2240,7 @@
         room = window.innerHeight - sab - 8 - gameTop - 0.25 * CW - 1.45 * CW - 1.45 * CW;
       } else if (PORT_MQ.matches) {
         // Upright phone: a column may grow down to 8 px above the bottom bar.
-        const barTop = viewH - document.getElementById('bar').getBoundingClientRect().height;
+        const barTop = window.innerHeight - document.getElementById('bar').getBoundingClientRect().height;
         const gameTop = document.getElementById('game').getBoundingClientRect().top;
         room = barTop - 8 - gameTop - 0.25 * CW - 1.45 * CW - 1.45 * CW;
       } else {
@@ -2327,14 +2315,90 @@
   updateInputUI();
   let resizeTimer = null;
   function relayout() { drag = null; layout(); render(); }
+
+  // iOS 26+ home screen apps can get a desynced viewport after a rotation:
+  // the page is pushed down (band at the top), or moves up (band at the
+  // bottom), and the sizes no longer match the screen. Rewriting the viewport
+  // meta tag makes WebKit lay the page out again, and the band goes away.
+  let healLock = false, healTries = 0;
+  function vpBroken() {
+    const de = document.documentElement;
+    if (window.scrollY < -0.5 || window.scrollX < -0.5) return true;
+    if (de.clientHeight + 1 < window.innerHeight) return true;
+    if (de.clientWidth + 1 < window.innerWidth) return true;
+    const vv = window.visualViewport;
+    if (vv && (vv.pageTop < -0.5 || vv.pageLeft < -0.5 || vv.offsetTop < -0.5)) return true;
+    const lvh = document.getElementById('lvhProbe').offsetHeight;
+    if (lvh && Math.abs(lvh - window.innerHeight) > 1) return true;
+    return false;
+  }
+  function healViewport() {
+    if (!isStandalone() || healLock) return;
+    if (!vpBroken()) { healTries = 0; return; }
+    if (healTries >= 3) return;
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) return;
+    const orig = meta.getAttribute('content');
+    const fit = orig.match(/,?\s*viewport-fit=cover/);
+    if (!fit) return;
+    healTries++;
+    healLock = true;
+    meta.setAttribute('content', orig.replace(fit[0], ''));
+    setTimeout(() => {
+      meta.setAttribute('content', orig);
+      setTimeout(() => {
+        healLock = false;
+        if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+        relayout();
+        setTimeout(healViewport, 350);
+      }, 300);
+    }, 60);
+  }
+  function checkViewportSoon() {
+    [100, 400, 900, 1800, 3000].forEach(ms => setTimeout(healViewport, ms));
+  }
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(relayout, 80);
+    resizeTimer = setTimeout(() => { relayout(); checkViewportSoon(); }, 80);
   });
   // iOS updates the screen size and safe areas a little late after a rotation.
   window.addEventListener('orientationchange', () => {
     [80, 250, 600, 1000].forEach(ms => setTimeout(relayout, ms));
+    checkViewportSoon();
   });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', checkViewportSoon);
+  }
+
+  // Diagnostics: tap the Time label 6 times to show the screen numbers.
+  const $diag = document.getElementById('diag');
+  let diagTaps = 0, diagTapTimer = null, diagTimer = null;
+  function showDiag() {
+    const de = document.documentElement, vv = window.visualViewport;
+    const sp = getComputedStyle(document.getElementById('safeProbe'));
+    const lvh = document.getElementById('lvhProbe').offsetHeight;
+    const g = document.getElementById('game').getBoundingClientRect();
+    const b = document.getElementById('bar').getBoundingClientRect();
+    const env = [sp.paddingTop, sp.paddingRight, sp.paddingBottom, sp.paddingLeft].map(v => Math.round(parseFloat(v) || 0)).join(',');
+    $diag.textContent = [
+      'v11 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
+      'vv ' + (vv ? Math.round(vv.width) + 'x' + Math.round(vv.height) + ' off ' + Math.round(vv.offsetTop) + ' page ' + Math.round(vv.pageTop) + ' scale ' + vv.scale.toFixed(2) : 'none'),
+      'scroll ' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) + ' screen ' + screen.width + 'x' + screen.height + ' dpr ' + devicePixelRatio,
+      'env ' + env + ' sat ' + insets.sat + ' sab ' + insets.sab,
+      'standalone ' + isStandalone() + ' cw ' + CW + ' game ' + Math.round(g.top) + ' bar ' + Math.round(b.top) + '-' + Math.round(b.bottom),
+      'view ' + (PORT_MQ.matches ? 'portrait' : LAND_MQ.matches ? 'landscape' : 'desktop') + ' body ' + Math.round(document.body.getBoundingClientRect().height) + ' doc ' + de.scrollHeight + ' heal ' + healTries
+    ].join('\n');
+    $diag.classList.add('show');
+    clearTimeout(diagTimer);
+    diagTimer = setTimeout(() => $diag.classList.remove('show'), 20000);
+  }
+  $status.addEventListener('click', () => {
+    diagTaps++;
+    clearTimeout(diagTapTimer);
+    diagTapTimer = setTimeout(() => { diagTaps = 0; }, 1500);
+    if (diagTaps >= 6) { diagTaps = 0; showDiag(); }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkViewportSoon(); });
 
   // Background / close: pause the clock and save. Return: resume the clock.
   document.addEventListener('visibilitychange', () => {
@@ -2354,6 +2418,7 @@
 
   layout();
   if (!loadGame()) newGame(false); // no shuffle sound on initial page load (browsers block audio before a gesture)
+  [700, 2500].forEach(ms => setTimeout(healViewport, ms));
 
 })();
 </script>
