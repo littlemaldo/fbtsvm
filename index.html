@@ -126,7 +126,7 @@
     #bar .title, #bar .long { display: none; }
     #bar .short { display: inline; }
     #bar button { width: 100%; }
-    #bar #status, #bar #movesLabel { text-align: center; }
+    #bar #status, #bar #movesLabel, #bar #dealInfo { text-align: center; }
     body > #game { margin: 0 auto; padding-top: 0; padding-right: var(--sar); padding-bottom: calc(8px + var(--sab)); }
     /* Opaque green strip at the top edge, like the upright layout: it hides
        any iOS status bar band behind a flat green edge. */
@@ -247,7 +247,7 @@
   }
   #inputMode input:checked + span, #drawMode input:checked + span { background: #ffd600; border-color: #ffd600; color: #1b2e12; font-weight: 600; }
   #inputMode input:focus-visible + span, #drawMode input:focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
-  #inputHint, #drawHint { font-size: 13px; line-height: 1.35; opacity: .82; }
+  #inputHint, #drawHint, #dealHint { font-size: 13px; line-height: 1.35; opacity: .82; }
   #settingsCard button {
     background: #ffd600;
     color: #1b2e12;
@@ -259,6 +259,16 @@
     cursor: pointer;
   }
       #settingsCard button:hover { filter: brightness(.94); }
+  #dealHint.warn { opacity: 1; color: #ffd600; }
+  #dealRow, #dealBtns { display: flex; gap: 6px; }
+  #dealInput {
+    flex: 1; min-width: 0; height: 44px; box-sizing: border-box;
+    padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.28);
+    background: rgba(255,255,255,.12); color: #fff; font-size: 16px;
+  }
+  #dealInput::placeholder { color: rgba(255,255,255,.5); }
+  #dealInput:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+  #dealBtns button { flex: 1; padding: 10px 6px; font-size: 15px; white-space: nowrap; }
   /* Diagnostics box (tap the Time label 6 times to show it). */
   #diag {
     display: none; position: fixed; left: 4px; top: 4px; z-index: 90;
@@ -304,7 +314,7 @@
     <button id="undoBtn" onclick="undo()" title="Undo (Ctrl+Z)">Undo</button>
     <button id="autoBtn" onclick="autoComplete()" title="Auto Complete"><span class="long">Auto Complete</span><span class="short">Auto</span></button>
     <button id="settingsBtn" onclick="openSettings()" title="Settings" aria-haspopup="dialog">Settings</button>
-    <span id="barInfo"><span id="status"></span><span id="movesLabel"></span></span>
+    <span id="barInfo"><span id="status"></span><span id="movesLabel"></span><span id="dealInfo"></span></span>
   </div>
   <div id="safeProbe" style="position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"></div>
   <div id="lvhProbe" style="position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;height:100vh;height:100lvh"></div>
@@ -319,6 +329,8 @@
     <div id="wintime"></div>
     <div class="win-actions">
       <button onclick="newGame()">Play Again</button>
+      <button class="secondary" onclick="replayDeal()">Replay Deal</button>
+      <button id="shareBtn" class="secondary" onclick="shareResult()">Share Result</button>
       <button class="secondary" onclick="undo()">Undo Last Move</button>
     </div>
   </div>
@@ -346,6 +358,18 @@
           <label><input type="radio" name="drawMode" value="3"><span>Draw 3</span></label>
         </div>
         <div id="drawHint"></div>
+      </div>
+      <div class="setting-block">
+        <span class="setting-name" id="dealLabel">Deal</span>
+        <div id="dealRow">
+          <input id="dealInput" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="1–999999" aria-labelledby="dealLabel">
+          <button id="dealGo" type="button">Play</button>
+        </div>
+        <div id="dealBtns">
+          <button id="replayDealBtn" type="button">Replay Deal</button>
+          <button id="dailyDealBtn" type="button">Daily Deal</button>
+        </div>
+        <div id="dealHint"></div>
       </div>
       <button id="settingsClose" type="button">Done</button>
     </div>
@@ -439,6 +463,7 @@
   let winAnim = null;
   let autoTimer = null;
   let autoCompleting = false;
+  let dealNo = 0; // the number of the current deal; 0 = an old save with no number
 
   const $top = document.getElementById('topRow');
   const $tab = document.getElementById('tabRow');
@@ -457,6 +482,13 @@
   const $inputHint = document.getElementById('inputHint');
   const $drawRadios = document.querySelectorAll('input[name="drawMode"]');
   const $drawHint = document.getElementById('drawHint');
+  const $dealInfo = document.getElementById('dealInfo');
+  const $dealInput = document.getElementById('dealInput');
+  const $dealGo = document.getElementById('dealGo');
+  const $replayDealBtn = document.getElementById('replayDealBtn');
+  const $dailyDealBtn = document.getElementById('dailyDealBtn');
+  const $dealHint = document.getElementById('dealHint');
+  const $shareBtn = document.getElementById('shareBtn');
 
   function fmtTime(ms) {
     const s = Math.floor(ms / 1000);
@@ -587,10 +619,20 @@
 
   $drawRadios.forEach(r => r.addEventListener('change', () => { if (r.checked) setDrawCount(Number(r.value)); }));
 
+  function updateDealSettings(warn) {
+    $dealInput.value = '';
+    $dealInput.placeholder = '1–' + DEAL_MAX;
+    $dealHint.classList.toggle('warn', !!warn);
+    $dealHint.textContent = warn
+      ? 'Enter a deal number from 1 to ' + DEAL_MAX + '.'
+      : 'Each deal has a number, shown with the time and moves. Enter a number to play that deal. Today\'s daily deal is #' + dailyDealNo() + '.';
+  }
+
   function openSettings() {
     updateVolumeUI();
     updateInputUI();
     updateDrawUI();
+    updateDealSettings(false);
     $settings.classList.add('open');
     $settings.setAttribute('aria-hidden', 'false');
   }
@@ -603,6 +645,14 @@
   $volSlider.addEventListener('input', () => setVolume(+$volSlider.value / 100));
   $settingsClose.addEventListener('click', closeSettings);
   $settings.addEventListener('click', e => { if (e.target === $settings) closeSettings(); });
+  $dealGo.addEventListener('click', () => {
+    if (!playDealNumber($dealInput.value.replace(/[^0-9]/g, ''))) updateDealSettings(true);
+  });
+  $dealInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $dealGo.click(); }
+  });
+  $replayDealBtn.addEventListener('click', replayDeal);
+  $dailyDealBtn.addEventListener('click', () => playDealNumber(dailyDealNo()));
 
   function resumeAudio(ctx) {
     if (ctx.state !== 'suspended') return;
@@ -908,7 +958,7 @@
     if (gameWon) { clearSavedGame(); return; }
     const pack = hist => JSON.stringify({
       v: 1, stock, waste, foundations, tableau, moves,
-      elapsed: totalElapsed(), history: hist
+      elapsed: totalElapsed(), history: hist, deal: dealNo
     });
     try {
       localStorage.setItem(SAVE_KEY, pack(history.slice(-40)));
@@ -958,12 +1008,14 @@
     history = Array.isArray(s.history)
       ? s.history.filter(h => validPiles(h) && Number.isFinite(h.moves)).slice(-40)
       : [];
+    dealNo = (Number.isInteger(s.deal) && s.deal >= 1 && s.deal <= DEAL_MAX) ? s.deal : 0;
     drag = null;
     lastAutoClickAt = -1000;
     gameWon = false;
     startTime = null;
     updateMoves();
     updateUndoButton();
+    updateDealUI();
     render();
     startClock();
     return true;
@@ -1007,15 +1059,48 @@
     saveGame();
   }
 
-  function newGame(playShuffleSound = true) {
+  // ---- Deals: each deal has a number, and the same number always gives the same cards ----
+  const DEAL_MAX = 999999;
+
+  // Small deterministic random generator (mulberry32): the same seed gives the same sequence.
+  function seededRandom(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function randomDealNo() {
+    let n;
+    do { n = 1 + Math.floor(Math.random() * DEAL_MAX); } while (n === dealNo);
+    return n;
+  }
+
+  // Today's date as a deal number: YYYYMMDD minus 20240000 (for example 21221 on 21 Dec 2026).
+  function dailyDealNo(d = new Date()) {
+    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate() - 20240000;
+  }
+
+  function updateDealUI() {
+    $dealInfo.textContent = dealNo ? 'Deal #' + dealNo : '';
+  }
+
+  function startDeal(number, playShuffleSound = true) {
     stopAutoComplete();
     stopWinAnimation();
     $win.style.display = 'none';
+    $shareBtn.textContent = 'Share Result';
+    dealNo = number;
+    const rnd = seededRandom(number);
     const deck = [];
     for (const s of SUITS)
       for (let r = 1; r <= 13; r++) deck.push({suit: s, rank: r, faceUp: false});
     for (let i = deck.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(rnd() * (i + 1));
       [deck[i], deck[j]] = [deck[j], deck[i]];
     }
     stock = deck;
@@ -1037,12 +1122,32 @@
     moves = 0;
     updateMoves();
     updateUndoButton();
+    updateDealUI();
     elapsedMs = 0;
     startTime = null;
     startClock();
     render();
     if (playShuffleSound) playShuffle();
     saveGame();
+  }
+
+  function newGame(playShuffleSound = true) {
+    startDeal(randomDealNo(), playShuffleSound);
+  }
+
+  // Play the same deal again from the start (for example after a lost game).
+  function replayDeal() {
+    closeSettings();
+    startDeal(dealNo || randomDealNo(), true);
+  }
+
+  // Play a deal by its number (1 to DEAL_MAX). Returns false if the number is not valid.
+  function playDealNumber(number) {
+    const n = Number(number);
+    if (!Number.isInteger(n) || n < 1 || n > DEAL_MAX) return false;
+    closeSettings();
+    startDeal(n, true);
+    return true;
   }
 
   const isRed = c => c.suit === '♥' || c.suit === '♦';
@@ -1148,6 +1253,53 @@
       updateAutoCompleteButton();
       playWin();
       startWinAnimation();
+    }
+  }
+
+  // ---- Share a won game as text (no server and no leaderboard) ----
+  function copyText(text) {
+    const legacy = () => new Promise((resolve, reject) => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+      if (ok) resolve(); else reject(new Error('copy failed'));
+    });
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(legacy);
+    }
+    return legacy();
+  }
+
+  function resultText() {
+    const daily = dealNo === dailyDealNo();
+    const name = daily ? 'Daily Deal #' + dealNo : 'Deal #' + dealNo;
+    return 'Klondike Solitaire — ' + name + ' (Draw ' + drawCount + ')\n' +
+      'Won in ' + fmtTime(elapsedMs) + ' with ' + moves + ' moves';
+  }
+
+  function shareResult() {
+    const text = resultText();
+    const copied = () => {
+      $shareBtn.textContent = 'Result Copied';
+      setTimeout(() => { $shareBtn.textContent = 'Share Result'; }, 2000);
+    };
+    const copy = () => copyText(text).then(copied, () => {
+      // Last resort: show the text so it can be copied by hand.
+      try { window.prompt('Copy your result:', text); } catch (_) {}
+    });
+    if (navigator.share) {
+      navigator.share({title: 'Klondike Solitaire', text}).then(
+        () => {},
+        err => { if (!err || err.name !== 'AbortError') copy(); });
+    } else {
+      copy();
     }
   }
 
@@ -2353,6 +2505,8 @@
   });
 
   window.newGame = newGame;
+  window.replayDeal = replayDeal;
+  window.shareResult = shareResult;
   window.undo = undo;
   window.autoComplete = autoComplete;
   window.openSettings = openSettings;
@@ -2427,7 +2581,7 @@
     const b = document.getElementById('bar').getBoundingClientRect();
     const env = [sp.paddingTop, sp.paddingRight, sp.paddingBottom, sp.paddingLeft].map(v => Math.round(parseFloat(v) || 0)).join(',');
     $diag.textContent = [
-      'v12 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
+      'v13 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
       'vv ' + (vv ? Math.round(vv.width) + 'x' + Math.round(vv.height) + ' off ' + Math.round(vv.offsetTop) + ' page ' + Math.round(vv.pageTop) + ' scale ' + vv.scale.toFixed(2) : 'none'),
       'scroll ' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) + ' screen ' + screen.width + 'x' + screen.height + ' dpr ' + devicePixelRatio,
       'env ' + env + ' sat ' + insets.sat + ' sab ' + insets.sab,
