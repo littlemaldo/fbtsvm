@@ -84,6 +84,9 @@
   #bar button:disabled { opacity: .45; cursor: default; background: #fff; }
   #bar .short { display: none; }
   #bar #barInfo { display: contents; }
+  /* Solid green strip at the top edge of the UPRIGHT phone layout only (shown by
+     the portrait media query below). The sideways layout never shows it: the
+     felt goes to the top and bottom edges there. */
   #topShade { display: none; }
   /* Narrow screens: drop the title, shorten the Auto Complete label */
   @media (max-width: 800px) {
@@ -119,7 +122,9 @@
       align-items: stretch;
       width: auto;
       background-color: transparent;
-      padding: max(8px, var(--sat)) 6px calc(8px + var(--sab)) calc(6px + var(--sal));
+      /* Fixed 8 px top gap. Do not use --sat here: a stale top inset from a
+         rotation must never move the controls or draw a bar sideways. */
+      padding: 8px 6px calc(8px + var(--sab)) calc(6px + var(--sal));
       gap: 8px;
       font-size: 13px;
     }
@@ -128,9 +133,8 @@
     #bar button { width: 100%; }
     #bar #status, #bar #movesLabel, #bar #dealInfo { text-align: center; }
     body > #game { margin: 0 auto; padding-top: 0; padding-right: var(--sar); padding-bottom: calc(8px + var(--sab)); }
-    /* Opaque green strip at the top edge, like the upright layout: it hides
-       any iOS status bar band behind a flat green edge. */
-    #topShade { display: block; position: fixed; top: 0; left: 0; right: 0; height: max(8px, var(--sat)); background-color: #1b5e20; pointer-events: none; z-index: 21; }
+    /* Sideways view: no green bars. The felt goes to the top and bottom edges.
+       #topShade stays hidden here (base rule); only the upright layout shows it. */
   }
   #game { display: flex; flex-direction: column; gap: calc(var(--cw) * .25); padding-bottom: calc(var(--cw) * .3 + var(--sab)); touch-action: none; }
   .row { display: flex; gap: calc(var(--cw) * .15); }
@@ -424,11 +428,14 @@
     const sp = getComputedStyle(document.getElementById('safeProbe'));
     let top = parseFloat(sp.paddingTop) || 0, right = parseFloat(sp.paddingRight) || 0;
     let bottom = parseFloat(sp.paddingBottom) || 0, left = parseFloat(sp.paddingLeft) || 0;
-    const portrait = window.innerHeight >= window.innerWidth;
+    // Use the same media queries as the CSS, so the insets always match the
+    // layout on screen, even while iOS changes the window size after a rotation.
+    const land = LAND_MQ.matches;
+    const portrait = !land && (PORT_MQ.matches || window.innerHeight >= window.innerWidth);
     if (portrait) { left = 0; right = 0; } // no side notches when upright
-    // A phone held sideways has no top safe area. Ignore a stale env() value
-    // that iOS can report after a rotation, so the top edge stays 8 px.
-    if (!portrait && LAND_MQ.matches) top = 0;
+    // A phone held sideways has no top bar and no top safe area. Ignore a
+    // stale env() value that iOS can report after a rotation.
+    if (land) top = 0;
     insets = {sat: top, sar: right, sab: bottom, sal: left};
     const s = document.documentElement.style;
     s.setProperty('--sat', top + 'px');
@@ -471,9 +478,10 @@
       const top = sat + Math.max(8, Math.round((free - 4.325 * CW) / 2));
       gameEl.style.marginTop = top + 'px';
     } else if (compactLandscape) {
-      // Sideways phone: pin the board near the top. Longer columns then grow
-      // downward, so the slots never move when a stack gets taller.
-      gameEl.style.marginTop = Math.max(8, sat) + 'px';
+      // Sideways phone: pin the board 8 px from the top edge, always. It does
+      // not use the top inset, so no stale value can push it down or leave a
+      // green bar above it. Longer columns grow downward and the slots stay put.
+      gameEl.style.marginTop = '8px';
     } else {
       gameEl.style.marginTop = '';
     }
@@ -2589,11 +2597,16 @@
   });
   // iOS updates the screen size and safe areas a little late after a rotation.
   window.addEventListener('orientationchange', () => {
-    [80, 250, 600, 1000].forEach(ms => setTimeout(relayout, ms));
+    // iOS can settle its safe areas and viewport more than 1 s after a turn.
+    // Lay out again late, so a short-lived stale value never stays on screen.
+    [80, 250, 600, 1000, 1600, 2500].forEach(ms => setTimeout(relayout, ms));
     checkViewportSoon();
   });
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', checkViewportSoon);
+    window.visualViewport.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { relayout(); checkViewportSoon(); }, 80);
+    });
   }
 
   // Diagnostics: tap the Time label 6 times to show the screen numbers.
@@ -2605,13 +2618,15 @@
     const lvh = document.getElementById('lvhProbe').offsetHeight;
     const g = document.getElementById('game').getBoundingClientRect();
     const b = document.getElementById('bar').getBoundingClientRect();
+    const ts = document.getElementById('topShade');
+    const shade = getComputedStyle(ts).display === 'none' ? 'off' : Math.round(ts.getBoundingClientRect().height) + 'px';
     const env = [sp.paddingTop, sp.paddingRight, sp.paddingBottom, sp.paddingLeft].map(v => Math.round(parseFloat(v) || 0)).join(',');
     $diag.textContent = [
-      'v14 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
+      'v15 inner ' + window.innerWidth + 'x' + window.innerHeight + ' client ' + de.clientWidth + 'x' + de.clientHeight + ' lvh ' + lvh,
       'vv ' + (vv ? Math.round(vv.width) + 'x' + Math.round(vv.height) + ' off ' + Math.round(vv.offsetTop) + ' page ' + Math.round(vv.pageTop) + ' scale ' + vv.scale.toFixed(2) : 'none'),
       'scroll ' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) + ' screen ' + screen.width + 'x' + screen.height + ' dpr ' + devicePixelRatio,
       'env ' + env + ' sat ' + insets.sat + ' sab ' + insets.sab,
-      'standalone ' + isStandalone() + ' cw ' + CW + ' game ' + Math.round(g.top) + ' bar ' + Math.round(b.top) + '-' + Math.round(b.bottom),
+      'standalone ' + isStandalone() + ' cw ' + CW + ' game ' + Math.round(g.top) + ' bar ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' shade ' + shade,
       'view ' + (PORT_MQ.matches ? 'portrait' : LAND_MQ.matches ? 'landscape' : 'desktop') + ' body ' + Math.round(document.body.getBoundingClientRect().height) + ' doc ' + de.scrollHeight + ' heal ' + healTries
     ].join('\n');
     $diag.classList.add('show');
